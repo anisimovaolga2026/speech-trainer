@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {splitSpeech,maskIndices,compareText,newProject,validateProject,separateHint,migrateHints,hasSpeech,requireSpeech} from '../core.mjs';
+import {splitSpeech,maskIndices,compareText,newProject,validateProject,separateHint,migrateHints,hasSpeech,requireSpeech,replaceSpeechBlocks} from '../core.mjs';
 test('numbered headings preserve speech text',()=>{const b=splitSpeech('Слайд 1. Вступ\nПривіт!\n\nДругий абзац.\nСлайд 2\nДякую.');assert.deepEqual(b.map(x=>x.text),['Привіт!\n\nДругий абзац.','Дякую.']);assert.equal(b[1].title,'Слайд 2');});
 test('unstructured text and English headings',()=>{assert.equal(splitSpeech('One\n\nTwo').length,2);assert.equal(splitSpeech('Slide 1\nHello.')[0].text,'Hello.');assert.deepEqual(splitSpeech(' '),[]);});
 test('leading prose retained',()=>assert.equal(splitSpeech('Вступний текст.\nСлайд 1\nДалі.')[0].text,'Вступний текст.'));
@@ -49,3 +49,6 @@ test('backup or duplicate containing no speech is rejected',()=>{
  assert.throws(()=>requireSpeech([{title:'Slide 1',text:'',hint:'Hint'}]),/Додай текст доповіді/);
  assert.throws(()=>requireSpeech([{title:'Slide 1',text:'Теза: Думка'}]),/Додай текст доповіді/);
 });
+
+test('replace speech keeps unchanged progress and resets changed blocks',()=>{const old=[{title:'Слайд 1',text:'Hello',status:'known',level:75,page:3},{title:'Слайд 2',text:'Old',status:'known',level:100}];const next=replaceSpeechBlocks(old,[{title:'Слайд 1',text:'Hello'},{title:'Слайд 2',text:'New'}],4);assert.equal(next[0].status,'known');assert.equal(next[0].page,3);assert.equal(next[1].status,'new');assert.equal(next[1].level,0);assert.equal(old[1].text,'Old');});
+test('speech can be added again to empty existing project',()=>{assert.equal(replaceSpeechBlocks([], [{title:'Slide 1',text:'Hello'}],2)[0].page,1);assert.throws(()=>replaceSpeechBlocks([],[]));});

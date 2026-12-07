@@ -69,3 +69,15 @@ export function compareText(reference, answer){
 }
 export function newProject(name, blocks){return {id:globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random()}`,name,blocks:blocks.map(b=>({title:String(b.title),...separateHint(b.text,b.hint),status:'new',level:0,score:null,attempts:0})),rehearsals:0,presentation:null,created:new Date().toISOString()};}
 export function validateProject(p){if(!p||typeof p.name!=='string'||!Array.isArray(p.blocks)||!p.blocks.length||p.blocks.length>500||p.blocks.some(b=>typeof b.title!=='string'||typeof b.text!=='string'||b.text.length>100000))throw Error('Некоректний файл проєкту.');return p;}
+
+// Match unchanged blocks once, including when they are reordered.
+export function replaceSpeechBlocks(previous,next,deckCount=0){
+ requireSpeech(next);
+ const used=new Set();
+ return next.map((raw,i)=>{
+  const b={title:String(raw.title),...separateHint(raw.text,raw.hint)};
+  const j=previous.findIndex((old,k)=>!used.has(k)&&old.title===b.title&&old.text===b.text);
+  if(j>=0){used.add(j);return {...previous[j],...b,page:previous[j].page??(i<deckCount?i+1:0)};}
+  return {...b,status:'new',level:0,score:null,attempts:0,history:[],page:i<deckCount?i+1:0};
+ });
+}
