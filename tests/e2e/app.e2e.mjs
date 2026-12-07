@@ -59,6 +59,7 @@ async function createProject(page, name = 'Захист') {
   await page.click('#create');
   await page.waitForSelector('#workspace:not([hidden])');
 }
+const rehearseTab = page => page.click('#tabRehearse');
 const notice = page => page.locator('#notice .notice-text').textContent();
 const stat = (page, n) => page.locator('#stats .stat').nth(n).locator('strong').textContent();
 
@@ -95,6 +96,7 @@ test('learning progress survives a reload', async t => {
 test('full rehearsal: too short is rejected, a real run is counted and can be undone', async t => {
   const page = await open(t);
   await createProject(page);
+  await rehearseTab(page);
   await page.click('#timer');
   await page.clock.runFor(10_000);
   await page.click('#rehearsal');
@@ -116,6 +118,7 @@ test('full rehearsal: too short is rejected, a real run is counted and can be un
 test('manual time limit, history and deleting a run', async t => {
   const page = await open(t);
   await createProject(page);
+  await rehearseTab(page);
   await page.click('#rehearsalSummary');
   await page.fill('#targetMinutes', '3');
   await page.press('#targetMinutes', 'Tab');
@@ -135,6 +138,7 @@ test('manual time limit, history and deleting a run', async t => {
 test('leaving a project pauses the run instead of losing it', async t => {
   const page = await open(t);
   await createProject(page);
+  await rehearseTab(page);
   await page.click('#timer');
   await page.clock.runFor(45_000);
   await page.click('#home');
@@ -144,42 +148,145 @@ test('leaving a project pauses the run instead of losing it', async t => {
   await page.click('#projects button');
   await page.waitForSelector('#workspace:not([hidden])');
   assert.equal(await page.textContent('#clock'), '00:45');
+  assert.match(await page.textContent('#tabTimer'), /00:45/, 'the tab shows the paused run');
   assert.match(await page.textContent('#timer'), /Продовжити/);
 });
 
-test('a voice recording of the whole speech is counted as a rehearsal', async t => {
+test('voice recording runs together with the timer and is counted once', async t => {
   const page = await open(t);
   await createProject(page);
-  await page.selectOption('#audioScope', 'full');
-  await page.click('#audioStart');
-  await page.waitForSelector('#audioStop:not([disabled])');
-  assert.equal(await page.isDisabled('#rehearsal'), true, 'manual finish is off while recording');
+  await rehearseTab(page);
+  await page.check('#rehearsalRecord');
+  await page.click('#timer');
+  await page.waitForFunction(() => document.querySelector('#audioState').textContent.includes('Йде запис'));
+  assert.equal(await page.isDisabled('#rehearsalRecord'), true, 'the switch is locked during a run');
   await page.waitForTimeout(1500); // real time, so the recorder produces audio data
   await page.clock.runFor(40_000);
-  await page.click('#audioStop');
-  await page.waitForFunction(() => document.querySelector('#notice .notice-text')?.textContent.includes('зараховано'));
-  assert.equal(await stat(page, 3), '1');
+  await page.click('#timer'); // pause pauses the recording too
+  assert.match(await page.textContent('#audioState'), /на паузі/);
+  await page.click('#timer');
+  await page.click('#rehearsal');
+  assert.match(await notice(page), /зараховано: 00:4\d/);
+  await page.waitForSelector('#audioHistory .audio-row');
+  assert.equal(await stat(page, 3), '1', 'counted once, not twice');
   assert.match(await page.textContent('#rehearsalList'), /запис голосу/);
+  assert.match(await page.textContent('#audioHistory'), /Повна репетиція/);
+});
+
+test('resetting a recorded run discards its recording', async t => {
+  const page = await open(t);
+  await createProject(page);
+  await rehearseTab(page);
+  await page.check('#rehearsalRecord');
+  await page.click('#timer');
+  await page.waitForFunction(() => document.querySelector('#audioState').textContent.includes('Йде запис'));
+  await page.waitForTimeout(1200);
+  await page.clock.runFor(20_000);
+  await page.click('#timerReset');
+  await page.waitForFunction(() => !document.querySelector('#audioState').textContent);
+  await page.waitForTimeout(300);
+  assert.match(await page.textContent('#audioHistory'), /Записів поки немає/);
+  assert.equal(await stat(page, 3), '0');
+});
+
+test('a single slide can be recorded from the slide card', async t => {
+  const page = await open(t, {clock: false});
+  await createProject(page);
+  await page.click('#slideRecord');
+  await page.waitForFunction(() => document.querySelector('#slideRecord').textContent.includes('Зупинити'));
+  await page.waitForTimeout(1500);
+  await page.click('#slideRecord');
+  await page.waitForFunction(() => document.querySelector('#notice .notice-text')?.textContent.includes('Запис слайда збережено'));
+  assert.equal(await stat(page, 3), '0', 'a slide recording is not a rehearsal');
+  await rehearseTab(page);
+  assert.match(await page.textContent('#audioHistory'), /Вступ/);
+});
+
+test('project settings: rename, materials, danger zone and the empty-speech state', async t => {
+  const page = await open(t, {clock: false});
+  await createProject(page, 'Старa назва');
+  assert.equal(await page.getAttribute('#projectSettings', 'open'), null, 'settings start collapsed');
+  assert.match(await page.textContent('#projectSummary'), /3 слайдів · без презентації · регламент 02:00/);
+  await page.click('#projectSettingsSummary');
+  await page.fill('#renameProject', 'Захист магістерської');
+  await page.click('#saveName');
+  assert.equal(await page.textContent('#projectName'), 'Захист магістерської');
+  await page.click('#removeSpeech');
+  assert.equal(await page.isVisible('#noSpeech'), true);
+  assert.equal(await page.isVisible('#trainingArea'), false);
+  assert.match(await page.textContent('#noSpeech'), /«⚙ Налаштування проєкту»/);
+  await page.click('#editSpeechAll');
+  await page.fill('#allSpeech', speech);
+  await page.click('#saveSpeechAll');
+  assert.equal(await page.isVisible('#trainingArea'), true);
+});
+
+test('tabs switch modes with mouse and keyboard', async t => {
+  const page = await open(t, {clock: false});
+  await createProject(page);
+  assert.equal(await page.isVisible('#learnPanel'), true);
+  assert.equal(await page.isVisible('#rehearsePanel'), false);
+  await page.focus('#tabLearn');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.isVisible('#rehearsePanel'), true);
+  assert.equal(await page.getAttribute('#tabRehearse', 'aria-selected'), 'true');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'tabRehearse');
+  await page.click('#tabLearn');
+  assert.equal(await page.isVisible('#learnPanel'), true);
+});
+
+test('project list, new-project form and continue card on the home page', async t => {
+  const page = await open(t, {clock: false});
+  await page.goto(base + '#projects');
+  assert.equal(await page.getAttribute('#newProjectCard', 'open'), '', 'form is open while there are no projects');
+  await createProject(page, 'Перший');
+  await page.goto(base + '#projects');
+  await page.waitForSelector('#library:not([hidden])');
+  assert.equal(await page.getAttribute('#newProjectCard', 'open'), null, 'form is collapsed once projects exist');
+  assert.match(await page.textContent('#projects'), /Вивчено 0 з 3 слайдів · репетицій: 0 · відкрито/);
+  await page.click('#newProjectToggle');
+  assert.equal(await page.isVisible('#name'), true);
+  assert.equal(await page.textContent('#syncBadge'), 'Локально');
+  await page.goto(base + '#home');
+  await page.waitForSelector('#continueCard:not([hidden])');
+  assert.equal(await page.textContent('#continueName'), 'Перший');
+  await page.click('#continueLink');
+  await page.waitForSelector('#workspace:not([hidden])');
+  assert.equal(await page.textContent('#projectName'), 'Перший');
+});
+
+test('the new-project form collapses after the first project, however it was created', async t => {
+  const page = await open(t, {clock: false});
+  await page.goto(base + '#projects');
+  await page.click('#demo');
+  await page.waitForSelector('#workspace:not([hidden])');
+  await page.click('#home');
+  await page.waitForSelector('#library:not([hidden])');
+  assert.equal(await page.getAttribute('#newProjectCard', 'open'), null);
 });
 
 test('backup JSON keeps rehearsals and the time limit', async t => {
   const page = await open(t);
   await createProject(page);
+  await rehearseTab(page);
   await page.click('#rehearsalSummary');
   await page.fill('#targetMinutes', '4');
   await page.press('#targetMinutes', 'Tab');
   await page.click('#timer');
   await page.clock.runFor(70_000);
   await page.click('#rehearsal');
+  await page.click('#projectSettingsSummary');
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
   const file = await download.path();
   const data = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(data.project.targetSeconds, 240);
   assert.equal(data.project.rehearsalHistory[0].seconds, 70);
   await page.goto(base + '#projects');
+  await page.click('#newProjectToggle');
   await page.setInputFiles('#import', file);
   await page.waitForSelector('#workspace:not([hidden])');
   assert.equal(await stat(page, 3), '1');
+  await rehearseTab(page);
   assert.equal(await page.textContent('#targetInfo'), 'Регламент: 04:00');
 });
 
@@ -187,12 +294,20 @@ for (const width of [360, 390, 1280]) {
   test(`layout at ${width}px: nothing overflows and no button text is clipped`, async t => {
     const page = await open(t, {width, height: 800});
     await createProject(page);
+    await page.click('#projectSettingsSummary');
+    await rehearseTab(page);
     await page.click('#rehearsalSummary');
+    await page.check('#rehearsalRecord');
     await page.click('#timer');
+    await page.waitForFunction(() => document.querySelector('#audioState').textContent.includes('Йде запис'));
+    await page.waitForTimeout(1200);
     await page.clock.runFor(60_000);
     await page.click('#rehearsal');
-    for (const route of ['#project', '#home', '#projects', '#account']) {
-      if (route !== '#project') {await page.goto(base + route); await page.waitForTimeout(100);}
+    await page.waitForSelector('#audioHistory .audio-row');
+    for (const route of ['#rehearse', '#learn', '#home', '#projects', '#account']) {
+      if (route === '#learn') await page.click('#tabLearn');
+      else if (route !== '#rehearse') {await page.goto(base + route); await page.waitForTimeout(100);}
+      if (route === '#projects') await page.click('#newProjectToggle');
       const problems = await page.evaluate(() => {
         const vw = document.documentElement.clientWidth, bad = [];
         if (document.documentElement.scrollWidth > vw) bad.push('page scrolls sideways');

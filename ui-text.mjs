@@ -4,6 +4,7 @@
 // so renaming a button here or in index.html never leaves stale mentions behind.
 export const TEXT = {
   timer: {start: '▶ Почати репетицію', pause: '⏸ Пауза', resume: '▶ Продовжити'},
+  sync: {local: 'Локально', pending: 'Синхронізація…', saved: 'Збережено в хмарі', error: 'Помилка синхронізації'},
   peek: {show: 'Показати весь текст', hide: 'Сховати текст знову'},
   stats: {
     known: {name: 'Вивчено', tip: 'Слайди з позначкою вивченого'},
