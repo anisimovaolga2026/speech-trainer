@@ -99,6 +99,6 @@ export function mergeWorkspace(base=[],local=[],remote=[]){
 export function nextForReview(blocks,current=-1){
   const rank={review:0,new:1,known:2},n=blocks.length;
   const pool=blocks.map((b,i)=>({b,i})).filter(x=>x.i!==current||n===1);
-  pool.sort((x,y)=>(rank[x.b.status]??1)-(rank[y.b.status]??1)||(x.b.score??-1)-(y.b.score??-1)||String(x.b.lastReview||'').localeCompare(String(y.b.lastReview||''))||((x.i-current+n)%n)-((y.i-current+n)%n));
+  pool.sort((x,y)=>(rank[x.b.status]??1)-(rank[y.b.status]??1)||((x.i-current+n)%n)-((y.i-current+n)%n));
   return pool.length?pool[0].i:-1;
 }

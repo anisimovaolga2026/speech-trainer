@@ -83,4 +83,6 @@ test('next for review skips current block and walks forward',async()=>{
   assert.equal(nextForReview(b(['new','review','new','review']),3),1);
   assert.equal(nextForReview(b(['known','known']),0),1);
   assert.equal(nextForReview(b(['new']),0),0);
+  const scored=b(['new','new','new','new']);scored[3].score=10;assert.equal(nextForReview(scored,0),1);
+  assert.equal(nextForReview(b(['new','new','known','new']),3),0);
 });
