@@ -1,0 +1,8 @@
+import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.mjs';
+export const configured=Boolean(SUPABASE_URL&&SUPABASE_PUBLISHABLE_KEY);
+let client;
+export async function getClient(){if(!configured)throw Error('Хмарний режим ще не налаштовано.');if(!client){const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm');client=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);}return client;}
+export function unwrap(r){if(r.error)throw Error(r.error.message);return r.data;}
+export async function loadWorkspace(c,uid){let r=unwrap(await c.from('workspaces').select('data,revision').eq('user_id',uid).maybeSingle());if(!r){const result=await c.from('workspaces').insert({user_id:uid,data:[],revision:0});if(result.error&&result.error.code!=='23505')unwrap(result);r=unwrap(await c.from('workspaces').select('data,revision').eq('user_id',uid).single());}return r;}
+export async function writeWorkspace(c,uid,data,revision){const r=unwrap(await c.from('workspaces').update({data,revision:revision+1}).eq('user_id',uid).eq('revision',revision).select('revision').maybeSingle());if(!r)throw Error('Конфлікт версій: зміни зроблено на іншому пристрої. Експортуй поточний проєкт перед перезавантаженням.');return r.revision;}
+export async function cloudBlob(c,uid,mode,id,blob){if(!/^[a-zA-Z0-9-]+$/.test(id))throw Error('Некоректний ID проєкту.');const path=`${uid}/${id}.pdf`,bucket=c.storage.from('presentations');if(mode==='get')return unwrap(await bucket.download(path));if(mode==='delete')return unwrap(await bucket.remove([path]));return unwrap(await bucket.upload(path,blob,{upsert:true,contentType:'application/pdf'}));}
