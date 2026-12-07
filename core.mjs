@@ -1,15 +1,46 @@
+// A leading, explicitly labelled thesis paragraph is a hint, not spoken text.
+// Preserve subsequent prose and existing custom hints.
+export function separateHint(text, hint='') {
+  const raw=String(text??'').replace(/\r\n?/g,'\n');
+  const match=raw.match(/^[\t \n]*(?:Теза|Thesis|Key point)[\t ]*:[\t ]*([^\n]*)(?:\n|$)/iu);
+  if(!match) return {text:String(text??''),hint:String(hint??'')};
+  const extracted=match[1].trim().replace(/[ \t]*\n[ \t]*/g,' ');
+  if(!extracted) return {text:String(text??''),hint:String(hint??'')};
+  const existing=String(hint??'').trim();
+  const merged=existing===extracted||existing.split('\n').includes(extracted)?existing:[existing,extracted].filter(Boolean).join('\n');
+  return {text:raw.slice(match[0].length).trimStart(),hint:merged};
+}
+export function migrateHints(project) {
+  let changed=false;
+  for(const b of project.blocks){
+    const next=separateHint(b.text,b.hint);
+    if(next.text===b.text)continue;
+    Object.assign(b,next);
+    // Previous word scores used a different reference. Retain status and masking level.
+    b.score=null;b.attempts=0;b.history=[];
+    changed=true;
+  }
+  return changed;
+}
 export function splitSpeech(raw) {
   const text = String(raw).replace(/\r\n?/g, '\n').trim();
   if (!text) return [];
   const re = /^[\t ]*(?:Слайд|Slide)[\t ]+(\d+)[\t ]*[.:—–-]?[\t ]*(.*)$/gim;
   const hits = [...text.matchAll(re)];
   if (hits.length) {
-    const result = hits.map((m,i)=>{const textBlock=text.slice(m.index+m[0].length,hits[i+1]?.index??text.length).trim();return {title:m[0].trim(),text:textBlock,hint:''};});
+    const result = hits.map((m,i)=>{const textBlock=text.slice(m.index+m[0].length,hits[i+1]?.index??text.length).trim();return {title:m[0].trim(),...separateHint(textBlock)};});
     const intro=text.slice(0,hits[0].index).trim();
-    if(intro) result.unshift({title:'Вступ',text:intro,hint:''});
+    if(intro) result.unshift({title:'Вступ',...separateHint(intro)});
     return result;
   }
-  return text.split(/\n\s*\n/).filter(s=>s.trim()).map((s,i)=>({title:`Блок ${i+1}`,text:s.trim(),hint:''}));
+  const blocks=[];let pending='';
+  for(const s of text.split(/\n\s*\n/).filter(s=>s.trim())){
+    const part=separateHint(s.trim(),pending);
+    if(!part.text&&part.hint){pending=part.hint;continue;}
+    blocks.push({title:`Блок ${blocks.length+1}`,...part});pending='';
+  }
+  if(pending)blocks.push({title:`Блок ${blocks.length+1}`,text:'',hint:pending});
+  return blocks;
 }
 export function maskIndices(text, percent, seed=0) {
   const words=String(text).match(/\S+/g)||[];
@@ -29,5 +60,5 @@ export function compareText(reference, answer){
  while(i||j){if(i&&j&&a[i-1]===b[j-1]&&d[i][j]===d[i-1][j-1]){i--;j--;continue;}if(i&&j&&d[i][j]===d[i-1][j-1]+1){changes.push(`Заміна: ${a[--i]} → ${b[--j]}`);}else if(i&&d[i][j]===d[i-1][j]+1){changes.push(`Пропущено: ${a[--i]}`);}else{changes.push(`Додано: ${b[--j]}`);}}
  return {score:a.length||b.length?Math.max(0,Math.round(100*(1-d[a.length][b.length]/Math.max(a.length,b.length)))):100,changes:changes.reverse()};
 }
-export function newProject(name, blocks){return {id:globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random()}`,name,blocks:blocks.map(b=>({title:String(b.title),text:String(b.text),hint:String(b.hint||''),status:'new',level:0,score:null,attempts:0})),rehearsals:0,presentation:null,created:new Date().toISOString()};}
+export function newProject(name, blocks){return {id:globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random()}`,name,blocks:blocks.map(b=>({title:String(b.title),...separateHint(b.text,b.hint),status:'new',level:0,score:null,attempts:0})),rehearsals:0,presentation:null,created:new Date().toISOString()};}
 export function validateProject(p){if(!p||typeof p.name!=='string'||!Array.isArray(p.blocks)||!p.blocks.length||p.blocks.length>500||p.blocks.some(b=>typeof b.title!=='string'||typeof b.text!=='string'||b.text.length>100000))throw Error('Некоректний файл проєкту.');return p;}
