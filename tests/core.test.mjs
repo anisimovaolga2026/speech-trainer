@@ -52,3 +52,24 @@ test('backup or duplicate containing no speech is rejected',()=>{
 
 test('replace speech keeps unchanged progress and resets changed blocks',()=>{const old=[{title:'Слайд 1',text:'Hello',status:'known',level:75,page:3},{title:'Слайд 2',text:'Old',status:'known',level:100}];const next=replaceSpeechBlocks(old,[{title:'Слайд 1',text:'Hello'},{title:'Слайд 2',text:'New'}],4);assert.equal(next[0].status,'known');assert.equal(next[0].page,3);assert.equal(next[1].status,'new');assert.equal(next[1].level,0);assert.equal(old[1].text,'Old');});
 test('speech can be added again to empty existing project',()=>{assert.equal(replaceSpeechBlocks([], [{title:'Slide 1',text:'Hello'}],2)[0].page,1);assert.throws(()=>replaceSpeechBlocks([],[]));});
+
+import {mergeWorkspace} from '../core.mjs';
+test('workspace merge keeps changes from both tabs',()=>{
+  const a={id:'a',name:'A'},b={id:'b',name:'B'},c={id:'c',name:'C'};
+  const base=[a,b,c];
+  const local=[a,{id:'b',name:'B local'},{id:'n',name:'New local'}];       // c deleted here, b edited, n created
+  const remote=[{id:'a',name:'A remote'},b,c,{id:'r',name:'New remote'}]; // a edited, r created elsewhere
+  const {data,conflicts}=mergeWorkspace(base,local,remote);
+  assert.deepEqual(data.map(p=>p.name),['A remote','B local','New remote','New local']);
+  assert.deepEqual(conflicts,[]);
+});
+test('workspace merge: local wins on same-project conflict, remote deletion of untouched project applies',()=>{
+  const base=[{id:'a',v:1},{id:'b',v:1}];
+  const {data,conflicts}=mergeWorkspace(base,[{id:'a',v:2},{id:'b',v:1}],[{id:'a',v:3}]);
+  assert.deepEqual(data,[{id:'a',v:2}]);
+  assert.deepEqual(conflicts,['a']);
+});
+test('workspace merge re-adds a project edited locally but deleted remotely',()=>{
+  const {data}=mergeWorkspace([{id:'a',v:1}],[{id:'a',v:2}],[]);
+  assert.deepEqual(data,[{id:'a',v:2}]);
+});

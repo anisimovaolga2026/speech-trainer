@@ -81,3 +81,18 @@ export function replaceSpeechBlocks(previous,next,deckCount=0){
   return {...b,status:'new',level:0,score:null,attempts:0,history:[],page:i<deckCount?i+1:0};
  });
 }
+
+// Three-way merge of cloud workspaces at project level.
+// base = last state known to be on the server, local = this tab, remote = fresh server state.
+// Projects changed or created locally win; projects deleted locally are removed;
+// everything else (incl. changes and deletions from other tabs/devices) comes from remote.
+export function mergeWorkspace(base=[],local=[],remote=[]){
+  const key=p=>JSON.stringify(p),baseMap=new Map(base.map(p=>[p.id,key(p)])),localMap=new Map(local.map(p=>[p.id,p]));
+  const changed=new Set(local.filter(p=>baseMap.get(p.id)!==key(p)).map(p=>p.id));
+  const deleted=new Set(base.filter(p=>!localMap.has(p.id)).map(p=>p.id));
+  const remoteBase=new Map(remote.map(p=>[p.id,p]));
+  const conflicts=[...changed].filter(id=>baseMap.has(id)&&remoteBase.has(id)&&key(remoteBase.get(id))!==baseMap.get(id));
+  const data=remote.filter(p=>!deleted.has(p.id)).map(p=>changed.has(p.id)?localMap.get(p.id):p);
+  for(const p of local)if(changed.has(p.id)&&!remoteBase.has(p.id))data.push(p);
+  return {data,changed,conflicts};
+}
