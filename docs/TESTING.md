@@ -40,3 +40,11 @@
 | AU04 | Перехід між проєктами та акаунтами | Запис завершується при виході, чужа історія не показується |
 | AU05 | Хмарний проєкт, експорт JSON, інший браузер | Аудіо відсутнє в мережевих запитах до Supabase і JSON |
 | AU06 | Видалення проєкту/акаунта | Відповідні локальні записи очищені |
+
+## Navigation acceptance (pending execution)
+
+- Home without hash; all four routes; invalid hash; missing project; direct link and reload; back/forward.
+- Local and cloud create/import/duplicate/delete; existing project IDs, progress, PDF and audio unchanged.
+- Auth confirmation and recovery callbacks; sign-in/out; two accounts; sync error and retry.
+- Recording exit saves and stops microphone; rapid navigation; mobile layout and keyboard access.
+- Run `node --test tests/*.mjs` and `node --check app.mjs`. Browser and live cloud acceptance must be recorded separately; unexecuted cases are not passes.
