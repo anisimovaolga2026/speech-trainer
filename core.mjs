@@ -102,3 +102,55 @@ export function nextForReview(blocks,current=-1){
   pool.sort((x,y)=>(rank[x.b.status]??1)-(rank[y.b.status]??1)||((x.i-current+n)%n)-((y.i-current+n)%n));
   return pool.length?pool[0].i:-1;
 }
+
+// ---- Full rehearsals ----
+// Slide titles may carry a planned duration, e.g. "Слайд 3. Методи · 25 с" or "Вступ (1 хв 30 с)".
+// The leading "Слайд N" / "Slide N" label is ignored so its number is never read as a duration.
+export function slideSeconds(title){
+  const t=String(title??'').replace(/^[\t ]*(?:Слайд|Slide)[\t ]+\d+/iu,'');
+  const unit=(re)=>{const m=t.match(re);return m?Number(m[1].replace(',','.')):0;};
+  const min=unit(/(\d+(?:[.,]\d+)?)[\t  ]*(?:хв(?:илин[аиу]?)?|min(?:utes?)?)\.?(?![\p{L}])/iu);
+  const sec=unit(/(\d+)[\t  ]*(?:с(?:ек(?:унд[аиу]?)?)?|s(?:ec(?:onds?)?)?)\.?(?![\p{L}])/iu);
+  return Math.round(min*60+sec);
+}
+// Planned length of the whole speech: a manual project target wins, otherwise the sum of slide durations.
+export function targetSeconds(project){
+  const manual=Number(project?.targetSeconds);
+  if(Number.isFinite(manual)&&manual>0)return Math.round(manual);
+  return (project?.blocks||[]).reduce((sum,b)=>sum+slideSeconds(b.title),0);
+}
+// A run shorter than this is treated as an accidental click, not a rehearsal.
+export function rehearsalMinimum(target=0){return Math.max(30,Math.round((target||0)*0.25));}
+export function formatClock(total){
+  const s=Math.max(0,Math.floor(Number(total)||0)),h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=s%60,pad=n=>String(n).padStart(2,'0');
+  return h?`${h}:${pad(m)}:${pad(r)}`:`${pad(m)}:${pad(r)}`;
+}
+export function formatTotal(total){
+  const s=Math.max(0,Math.floor(Number(total)||0));
+  if(s<60)return `${s} с`;
+  if(s<3600){const m=Math.floor(s/60),r=s%60;return r&&m<10?`${m} хв ${r} с`:`${m} хв`;}
+  return `${Math.floor(s/3600)} год ${Math.floor(s%3600/60)} хв`;
+}
+// How a run compares with the plan: within target, or over by N seconds.
+export function rehearsalVerdict(seconds,target){
+  if(!(target>0))return {state:'none',diff:0,text:''};
+  const diff=Math.round(seconds-target);
+  return diff>0?{state:'over',diff,text:`довше на ${formatClock(diff)}`}:{state:'ok',diff,text:diff<0?`запас ${formatClock(-diff)}`:'точно в регламент'};
+}
+// Record a finished run. Returns the entry (for undo) or null when the run is too short to count.
+export function addRehearsal(project,seconds,source='timer',at=new Date().toISOString()){
+  const sec=Math.max(0,Math.floor(Number(seconds)||0));
+  if(sec<rehearsalMinimum(targetSeconds(project)))return null;
+  const entry={at,seconds:sec,source};
+  (project.rehearsalHistory??=[]).push(entry);
+  project.rehearsalHistory=project.rehearsalHistory.slice(-100);
+  project.rehearsals=(project.rehearsals||0)+1;
+  return entry;
+}
+export function removeRehearsal(project,at){
+  const list=project.rehearsalHistory||[],i=list.findIndex(x=>x.at===at);
+  if(i<0)return false;
+  list.splice(i,1);
+  project.rehearsals=Math.max(0,(project.rehearsals||0)-1);
+  return true;
+}

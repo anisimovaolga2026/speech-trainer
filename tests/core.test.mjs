@@ -86,3 +86,46 @@ test('next for review skips current block and walks forward',async()=>{
   const scored=b(['new','new','new','new']);scored[3].score=10;assert.equal(nextForReview(scored,0),1);
   assert.equal(nextForReview(b(['new','new','known','new']),3),0);
 });
+
+import {slideSeconds,targetSeconds,rehearsalMinimum,formatClock,formatTotal,rehearsalVerdict,addRehearsal,removeRehearsal} from '../core.mjs';
+test('slide durations are read from titles, never from the slide number',()=>{
+  assert.equal(slideSeconds('Слайд 1. Титульний · 25 с'),25);
+  assert.equal(slideSeconds('Слайд 13. Наукова новизна · 45 с'),45);
+  assert.equal(slideSeconds('Вступ (1 хв 30 с)'),90);
+  assert.equal(slideSeconds('Висновки — 2 хв'),120);
+  assert.equal(slideSeconds('Slide 2. Results 40 sec'),40);
+  assert.equal(slideSeconds('Слайд 5'),0);
+  assert.equal(slideSeconds('Слайд 4 стратегія'),0);
+  assert.equal(slideSeconds('Слайд 3. 5 сценаріїв тестування'),0);
+});
+test('target is manual override or sum of slide durations',()=>{
+  const p={blocks:[{title:'Слайд 1 · 25 с'},{title:'Слайд 2 · 1 хв'},{title:'Слайд 3'}]};
+  assert.equal(targetSeconds(p),85);
+  assert.equal(targetSeconds({...p,targetSeconds:600}),600);
+  assert.equal(targetSeconds({blocks:[{title:'Слайд 1'}]}),0);
+});
+test('minimum rehearsal length guards against accidental clicks',()=>{
+  assert.equal(rehearsalMinimum(0),30);
+  assert.equal(rehearsalMinimum(100),30);
+  assert.equal(rehearsalMinimum(600),150);
+});
+test('durations are formatted for people',()=>{
+  assert.equal(formatClock(0),'00:00');assert.equal(formatClock(565),'09:25');assert.equal(formatClock(3725),'1:02:05');
+  assert.equal(formatTotal(3),'3 с');assert.equal(formatTotal(200),'3 хв 20 с');assert.equal(formatTotal(1260),'21 хв');assert.equal(formatTotal(3900),'1 год 5 хв');
+});
+test('verdict compares a run with the target',()=>{
+  assert.equal(rehearsalVerdict(500,570).state,'ok');
+  assert.equal(rehearsalVerdict(665,570).text,'довше на 01:35');
+  assert.equal(rehearsalVerdict(500,0).state,'none');
+});
+test('rehearsal can be added, rejected when too short, and undone',()=>{
+  const p={blocks:[{title:'Слайд 1 · 2 хв'}],rehearsals:4,rehearsalHistory:[]};
+  assert.equal(addRehearsal(p,5),null);
+  assert.equal(p.rehearsals,4);
+  const e=addRehearsal(p,130,'audio','2026-12-07T10:00:00.000Z');
+  assert.deepEqual(e,{at:'2026-12-07T10:00:00.000Z',seconds:130,source:'audio'});
+  assert.equal(p.rehearsals,5);
+  assert.equal(removeRehearsal(p,e.at),true);
+  assert.equal(p.rehearsals,4);assert.equal(p.rehearsalHistory.length,0);
+  assert.equal(removeRehearsal(p,e.at),false);
+});
