@@ -30,7 +30,7 @@ test('legacy migration is idempotent and retains learning status and level',()=>
   assert.equal(migrateHints(p),false);
 });
 test('unstructured thesis attaches to following block',()=>{
-  assert.deepEqual(splitSpeech('Теза: Думка\n\nТекст.'),[{title:'Блок 1',text:'Текст.',hint:'Думка'}]);
+  assert.deepEqual(splitSpeech('Теза: Думка\n\nТекст.'),[{title:'Слайд 1',text:'Текст.',hint:'Думка'}]);
 });
 
 test('project creation rejects empty, whitespace and punctuation-only speech',()=>{

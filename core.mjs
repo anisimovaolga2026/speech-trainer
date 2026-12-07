@@ -37,9 +37,9 @@ export function splitSpeech(raw) {
   for(const s of text.split(/\n\s*\n/).filter(s=>s.trim())){
     const part=separateHint(s.trim(),pending);
     if(!part.text&&part.hint){pending=part.hint;continue;}
-    blocks.push({title:`Блок ${blocks.length+1}`,...part});pending='';
+    blocks.push({title:`Слайд ${blocks.length+1}`,...part});pending='';
   }
-  if(pending)blocks.push({title:`Блок ${blocks.length+1}`,text:'',hint:pending});
+  if(pending)blocks.push({title:`Слайд ${blocks.length+1}`,text:'',hint:pending});
   return blocks;
 }
 export function hasSpeech(blocks) {
@@ -59,7 +59,7 @@ export function maskIndices(text, percent, seed=0) {
 export function words(s){return String(s).normalize('NFC').toLocaleLowerCase().replace(/[’ʼ`]/g,"'").match(/[\p{L}\p{N}]+(?:['-][\p{L}\p{N}]+)*/gu)||[];}
 export function compareText(reference, answer){
  const a=words(reference), b=words(answer);
- if((a.length+1)*(b.length+1)>2000000) throw Error('Текст завеликий для перевірки. Вибери коротший блок.');
+ if((a.length+1)*(b.length+1)>2000000) throw Error('Текст завеликий для перевірки. Вибери коротший слайд.');
  const d=Array.from({length:a.length+1},()=>new Uint32Array(b.length+1));
  for(let i=0;i<=a.length;i++)d[i][0]=i;for(let j=0;j<=b.length;j++)d[0][j]=j;
  for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]!==b[j-1]));
