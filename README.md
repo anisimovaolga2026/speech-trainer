@@ -2,13 +2,13 @@
 
 **Інтерактивний тренажер запам’ятовування доповідей та репетиції публічних виступів.**
 
-[Відкрити SpeechTrainer онлайн (Render)](https://speech-trainer.onrender.com/) · [Резервний сайт (GitHub Pages)](https://anisimovaolga2026.github.io/speech-trainer/) · [Статус CI/CD](https://github.com/anisimovaolga2026/speech-trainer/actions) · [Повідомити про проблему](https://github.com/anisimovaolga2026/speech-trainer/issues)
+[Відкрити SpeechTrainer онлайн (GitHub Pages)](https://anisimovaolga2026.github.io/speech-trainer/) · [Статус CI/CD](https://github.com/anisimovaolga2026/speech-trainer/actions) · [Повідомити про проблему](https://github.com/anisimovaolga2026/speech-trainer/issues)
 
 SpeechTrainer допомагає вивчити власний текст доповіді, поступово зменшуючи кількість видимих слів, а не заучуючи лише тези. Підходить для захисту дипломних робіт, конференцій, лекцій та бізнес-презентацій. Інтерфейс українською; тексти можуть бути різними мовами. Не потребує платних AI API.
 
 ## Як почати
 
-1. Відкрий [сайт на Render](https://speech-trainer.onrender.com/) або [резервний сайт](https://anisimovaolga2026.github.io/speech-trainer/). Вхід необов’язковий: можна працювати локально або зареєструватися за email і паролем для хмарного збереження.
+1. Відкрий [сайт](https://anisimovaolga2026.github.io/speech-trainer/). Вхід необов’язковий: можна працювати локально або зареєструватися за email і паролем для хмарного збереження.
 2. Натисни «Вигаданий приклад» для знайомства або створи власний проєкт: введи назву, встав текст чи імпортуй TXT, DOCX або PDF з текстовим шаром.
 3. За бажанням додай презентацію. **Для відображення оригінальних слайдів потрібен PDF.** У PowerPoint: Файл → Зберегти як → PDF. PPTX підтримується лише як текстовий перегляд, без таблиць, рисунків і оформлення.
 4. Перевір відповідність блоків доповіді сторінкам презентації; за потреби відредагуй текст або номер сторінки.
@@ -77,7 +77,7 @@ RLS обмежує доступ за власником, а PDF-сховище �
 - Frontend: HTML, CSS, JavaScript ES modules.
 - Імпорт: JSZip, PDF.js; озвучення: Web Speech API з локальним голосом.
 - Backend: Supabase Auth, PostgreSQL, Storage, RLS.
-- Hosting: Render Static Site (основна адреса), GitHub Pages (резервна адреса).
+- Hosting: GitHub Pages; Render Static Site — налаштовується, фактична адреса очікує підтвердження.
 - CI/CD: GitHub Actions, Node.js 22 для тестів, Actions із runtime Node.js 24.
 - Автоматизовані тести: Node.js test runner.
 
@@ -91,7 +91,7 @@ Static Site, гілка `main`, Root Directory порожній, Publish Directo
 mkdir -p dist && cp index.html style.css *.mjs dist/ && cp -r examples dist/
 ```
 
-Environment Variables та Secret Files не потрібні. У Supabase Authentication → URL Configuration встанови Site URL `https://speech-trainer.onrender.com/` та додай цю адресу до Redirect URLs, залишивши резервну адресу GitHub Pages. Підтвердь фактичний URL у Render перед налаштуванням. Обидва сайти використовують одну базу; локальні проєкти між доменами переносяться лише через JSON, а хмарні доступні після входу.
+Environment Variables та Secret Files не потрібні. У Supabase Authentication → URL Configuration встанови Site URL на фактичну підтверджену адресу власного Render-сервісу та додай її до Redirect URLs, залишивши резервну адресу GitHub Pages. Підтвердь фактичний URL у Render перед налаштуванням. Обидва сайти використовують одну базу; локальні проєкти між доменами переносяться лише через JSON, а хмарні доступні після входу.
 
 ## Локальний запуск для розробників
 
@@ -124,7 +124,7 @@ node --check cloud.mjs
 
 **v1.0 — публічно розгорнутий MVP / кандидат на реліз.**
 
-- Render Static Site створено власником; доступність основної адреси та авторизацію на новому домені необхідно підтвердити. GitHub Pages та Supabase підключені; локальний і хмарний режими передбачені в коді.
+- Render Static Site створено власником; фактичну адресу сервісу та авторизацію на новому домені необхідно підтвердити. GitHub Pages та Supabase підключені; локальний і хмарний режими передбачені в коді.
 - CI/CD запуск [№5](https://github.com/anisimovaolga2026/speech-trainer/actions/runs/47878724237) завершився успішно (7 грудня 2026 року): workflow із 13 модульними тестами, синтаксичними перевірками та deployment пройшов.
 - Оновлення відокремлює тези та пояснює обмеження PPTX.
 - Повна ручна acceptance-перевірка реєстрації, відновлення пароля, синхронізації, ізоляції акаунтів і видалення даних ще не підтверджена. MVP не має статусу production-verified.
