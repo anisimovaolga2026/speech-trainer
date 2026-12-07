@@ -174,3 +174,5 @@ progress.mini{height:8px;margin:.15rem 0 .35rem;max-width:320px}
 .panel:not(.card){border-top-color:#ddd3c4}
 .tabs{border-bottom-color:#d6cbb9}
 .tabs [role=tab][aria-selected=true]{border-color:#ddd3c4;box-shadow:0 -2px 8px rgba(70,50,20,.05)}
+/* No coloured top edges: they read like progress bars. Cards are separated by shadow and spacing. */
+.card,.card-progress,.slide-nav-card,.deck-card,.practice-card,.card-rehearsal,#audioPanel,.continue-card{border-top:1px solid #ddd3c4;padding-top:1.2rem}
