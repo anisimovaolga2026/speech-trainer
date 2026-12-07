@@ -176,3 +176,6 @@ progress.mini{height:8px;margin:.15rem 0 .35rem;max-width:320px}
 .tabs [role=tab][aria-selected=true]{border-color:#ddd3c4;box-shadow:0 -2px 8px rgba(70,50,20,.05)}
 /* No coloured top edges: they read like progress bars. Cards are separated by shadow and spacing. */
 .card,.card-progress,.slide-nav-card,.deck-card,.practice-card,.card-rehearsal,#audioPanel,.continue-card{border-top:1px solid #ddd3c4;padding-top:1.2rem}
+.view-bar{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem 1.2rem;padding:.5rem 1rem;margin-bottom:1rem;font-size:.92rem}.view-bar-title{font-weight:650;color:#526579}.view-bar input[type=range]{width:120px;margin:0;vertical-align:middle}.view-bar output{min-width:3em;font-variant-numeric:tabular-nums;color:#526579}.view-bar .text-size{display:inline-flex;align-items:center;gap:.4rem}.view-bar .text-size button{padding:.2rem .5rem;font-weight:650;line-height:1.2}.view-bar .link-button{margin-left:auto}
+.slide-audio:empty{display:none}.slide-audio{margin:.2rem 0 .8rem}.slide-audio .field-label{margin:.4rem 0 0}.audio-row.compact{padding:.4rem 0}.audio-row.compact audio{max-width:none;margin:.3rem 0}.audio-row.compact .muted{margin:.2rem 0}
+@media(max-width:800px){.view-bar{gap:.4rem .8rem}.view-bar .text-size input[type=range]{display:none}.view-bar .link-button{margin-left:0}}
