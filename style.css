@@ -6,3 +6,5 @@
 main:has(#workspace:not([hidden]))>.intro-hero,main:has(#workspace:not([hidden]))>.quick-guide{display:none}
 
 .materials{margin:1rem 0;padding:1rem;background:#f4f7fb;border:1px solid #dce5ef;border-radius:10px}.material-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem}.material-grid>div{min-width:0}.material-grid h3{font-size:1rem;margin:.5rem 0}.material-grid button,.material-grid .filebtn{margin:.25rem .25rem .25rem 0;font-size:.9rem}.material-grid .muted{overflow-wrap:anywhere}@media(max-width:700px){.material-grid{grid-template-columns:1fr}}
+
+.audio-clock{font-size:1.35rem;font-variant-numeric:tabular-nums;font-weight:700}.audio-row{padding:.75rem 0;border-top:1px solid #d6dfe9}.audio-row audio{display:block;width:100%;max-width:460px;margin:.5rem 0}.audio-row .filebtn{margin-right:.5rem;text-decoration:none}.materials select{font:inherit;padding:.4rem;border:1px solid #b6c5d4;border-radius:8px;background:white}
