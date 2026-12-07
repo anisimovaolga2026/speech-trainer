@@ -42,6 +42,13 @@ export function splitSpeech(raw) {
   if(pending)blocks.push({title:`Блок ${blocks.length+1}`,text:'',hint:pending});
   return blocks;
 }
+export function hasSpeech(blocks) {
+  return Array.isArray(blocks)&&blocks.some(b=>words(separateHint(b.text,b.hint).text).length>0);
+}
+export function requireSpeech(blocks) {
+  if(!hasSpeech(blocks))throw Error('Додай текст доповіді: завантаж документ або введи текст вручну. Самої презентації, заголовків чи тез недостатньо.');
+  return blocks;
+}
 export function maskIndices(text, percent, seed=0) {
   const words=String(text).match(/\S+/g)||[];
   const indices=words.map((_,i)=>i);

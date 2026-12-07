@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {splitSpeech,maskIndices,compareText,newProject,validateProject,separateHint,migrateHints} from '../core.mjs';
+import {splitSpeech,maskIndices,compareText,newProject,validateProject,separateHint,migrateHints,hasSpeech,requireSpeech} from '../core.mjs';
 test('numbered headings preserve speech text',()=>{const b=splitSpeech('Слайд 1. Вступ\nПривіт!\n\nДругий абзац.\nСлайд 2\nДякую.');assert.deepEqual(b.map(x=>x.text),['Привіт!\n\nДругий абзац.','Дякую.']);assert.equal(b[1].title,'Слайд 2');});
 test('unstructured text and English headings',()=>{assert.equal(splitSpeech('One\n\nTwo').length,2);assert.equal(splitSpeech('Slide 1\nHello.')[0].text,'Hello.');assert.deepEqual(splitSpeech(' '),[]);});
 test('leading prose retained',()=>assert.equal(splitSpeech('Вступний текст.\nСлайд 1\nДалі.')[0].text,'Вступний текст.'));
@@ -31,4 +31,21 @@ test('legacy migration is idempotent and retains learning status and level',()=>
 });
 test('unstructured thesis attaches to following block',()=>{
   assert.deepEqual(splitSpeech('Теза: Думка\n\nТекст.'),[{title:'Блок 1',text:'Текст.',hint:'Думка'}]);
+});
+
+test('project creation rejects empty, whitespace and punctuation-only speech',()=>{
+ for(const raw of ['', ' \n\t ', '... — !!!'])assert.throws(()=>requireSpeech(splitSpeech(raw)),/Додай текст доповіді/);
+});
+test('headings and thesis without spoken text are insufficient',()=>{
+ for(const raw of ['Слайд 1. Вступ\nСлайд 2. Висновки','Слайд 1\nТеза: Основна думка','Теза: Думка'])assert.equal(hasSpeech(splitSpeech(raw)),false);
+});
+test('valid speech permits creation even when an individual slide is silent',()=>{
+ const blocks=splitSpeech('Слайд 1. Титульний\nСлайд 2\nВітаю!');
+ assert.equal(requireSpeech(blocks),blocks);
+ assert.equal(blocks[0].text,'');
+ assert.equal(hasSpeech(splitSpeech('Вітаю!')),true);
+});
+test('backup or duplicate containing no speech is rejected',()=>{
+ assert.throws(()=>requireSpeech([{title:'Slide 1',text:'',hint:'Hint'}]),/Додай текст доповіді/);
+ assert.throws(()=>requireSpeech([{title:'Slide 1',text:'Теза: Думка'}]),/Додай текст доповіді/);
 });
