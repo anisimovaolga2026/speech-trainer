@@ -73,3 +73,14 @@ test('workspace merge re-adds a project edited locally but deleted remotely',()=
   const {data}=mergeWorkspace([{id:'a',v:1}],[{id:'a',v:2}],[]);
   assert.deepEqual(data,[{id:'a',v:2}]);
 });
+
+test('next for review skips current block and walks forward',async()=>{
+  const {nextForReview}=await import('../core.mjs');
+  const b=s=>s.map(status=>({status,score:null}));
+  assert.equal(nextForReview(b(['new','new','new','known']),0),1);
+  assert.equal(nextForReview(b(['new','new','new','known']),2),0);
+  assert.equal(nextForReview(b(['new','review','new','review']),1),3);
+  assert.equal(nextForReview(b(['new','review','new','review']),3),1);
+  assert.equal(nextForReview(b(['known','known']),0),1);
+  assert.equal(nextForReview(b(['new']),0),0);
+});
