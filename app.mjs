@@ -1,3 +1,4 @@
+import {locale} from './i18n.mjs';
 import {parseRoute,authHash,routeHash} from './router.mjs';
 import {TEXT} from './ui-text.mjs';
 import {createRecorder} from './audio.mjs';
@@ -43,7 +44,7 @@ function projectFacts(p){
   const parts=[`Вивчено ${known} з ${n} слайдів`,`репетицій: ${p.rehearsals||0}`],due=dueBlocks(p.blocks).length;
   if(due)parts.unshift(`🔔 до повторення: ${due}`);
   if(last){const v=rehearsalVerdict(last.seconds,target);parts.push(`остання ${formatClock(last.seconds)}${v.text?` (${v.text})`:''}`);}
-  if(typeof opened==='string')parts.push(`відкрито ${new Date(opened).toLocaleDateString('uk-UA',{day:'2-digit',month:'2-digit'})}`);
+  if(typeof opened==='string')parts.push(`відкрито ${new Date(opened).toLocaleDateString(locale,{day:'2-digit',month:'2-digit'})}`);
   return {pct:n?Math.round(100*known/n):0,text:parts.join(' · ')};
 }
 function renderContinue(){
@@ -63,7 +64,7 @@ function refreshStats(){const known=current.blocks.filter(b=>b.status==='known')
 // so they stay the same when moving between slides.
 const practiceLevel=()=>Number.isFinite(current.level)?current.level:(current.blocks[0]?.level||0);
 function renderPractice(){const p=paragraphs();para=Math.min(para,Math.max(0,p.length-1));$('paraNav').hidden=!$('paragraph').checked;$('paraNum').textContent=`${para+1} / ${p.length||1}`;$('paraPrev').disabled=para===0;$('paraNext').disabled=para>=p.length-1;const value=practiceLevel(),letters=!!current.letters;$('range').value=value;$('percent').textContent=value+'%';$('peek').textContent=peek?TEXT.peek.hide:TEXT.peek.show;$('lettersHint').checked=letters;$('lettersHint').disabled=value===0;$('levels').replaceChildren();for(const l of [0,25,50,75,100]){const b=element('button',l+'%',value===l?'active':'');b.onclick=()=>setLevel(l);$('levels').append(b);}
-const text=practiceText(),out=$('practice');out.replaceChildren();if(value===100&&!letters&&!peek){out.textContent='Відтвори текст із пам’яті, дивлячись на презентацію.';return;}if(peek||value===0){out.textContent=text;return;}const hidden=value===100?null:maskIndices(text,value,seed);let i=0;for(const token of text.split(/(\s+)/)){if(!token)continue;if(/^\s+$/.test(token)){out.append(document.createTextNode(token));continue;}if(!hidden||hidden.has(i)){const f=letters?firstLetters(token):null,b=element('button',f?f.lead+f.first+(f.rest?'…':'')+f.tail:'_____',f?'letter':'blank');b.setAttribute('aria-label',f?'Показати слово':'Відкрити приховане слово');b.onclick=()=>{b.textContent=token;b.classList.remove('blank');b.classList.add('shown');b.disabled=true;};out.append(b);}else out.append(document.createTextNode(token));i++;}}
+const text=practiceText(),out=$('practice');out.replaceChildren();if(value===100&&!letters&&!peek){out.append(element('span','Відтвори текст із пам’яті, дивлячись на презентацію.','ui-note'));return;}if(peek||value===0){out.textContent=text;return;}const hidden=value===100?null:maskIndices(text,value,seed);let i=0;for(const token of text.split(/(\s+)/)){if(!token)continue;if(/^\s+$/.test(token)){out.append(document.createTextNode(token));continue;}if(!hidden||hidden.has(i)){const f=letters?firstLetters(token):null,b=element('button',f?f.lead+f.first+(f.rest?'…':'')+f.tail:'_____',f?'letter':'blank');b.setAttribute('aria-label',f?'Показати слово':'Відкрити приховане слово');b.onclick=()=>{b.textContent=token;b.classList.remove('blank');b.classList.add('shown');b.disabled=true;};out.append(b);}else out.append(document.createTextNode(token));i++;}}
 function setLevel(v){current.level=v;peek=false;save();renderPractice();}
 $('lettersHint').onchange=()=>{if($('lettersHint').checked)current.letters=true;else delete current.letters;peek=false;save();renderPractice();};
 let pdfCache=null;
@@ -83,10 +84,10 @@ async function paintPage(out,page,alive){
   const d=current.presentation;
   if(!d){out.textContent='Презентацію не додано.';return;}
   if(!(page>=1&&page<=d.count)){out.textContent='Слайд не зіставлено з презентацією.';return;}
-  if(d.type==='text'){out.replaceChildren(element('div',d.slides[page-1]||'На слайді немає витягнутого тексту.'));return;}
+  if(d.type==='text'){out.replaceChildren(d.slides[page-1]?element('div',d.slides[page-1]):'На слайді немає витягнутого тексту.');return;}
   try{out.textContent='Завантаження слайда…';const doc=await deckDoc();if(!doc||!alive())return;const pg=await doc.getPage(page),vp=pg.getViewport({scale:Math.min(4,Math.max(2.5,1.6*(globalThis.devicePixelRatio||1)))}),c=document.createElement('canvas');c.width=Math.ceil(vp.width);c.height=Math.ceil(vp.height);await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;if(alive())out.replaceChildren(c);}catch(e){if(alive())out.textContent=e.message;}
 }
-async function renderDeck(){const version=++renderVersion,d=current.presentation,b=block(),out=$('slideView');out.replaceChildren();$('page').value=b.page??(d?index+1:0);$('page').max=d?.count||1;$('page').disabled=!d;$('removeDeck').disabled=!d;$('deckHelp').hidden=!!d;$('deckInfo').textContent=d?`${d.name} · ${d.count} слайдів${d.type==='text'?' · лише текст. Для оригінального вигляду завантаж PDF.':''}`:'Презентацію не додано.';if(!d){out.textContent='Можна тренуватися лише за текстом.';return;}const page=Number($('page').value);if(page<1||page>d.count){out.textContent='Слайд не зіставлено з презентацією. Вкажи номер слайда в презентації.';return;}if(d.type==='text'){out.append(element('p','Це текстовий перегляд. Щоб бачити оригінальний слайд, збережи PowerPoint як PDF і додай його в '+labelOf('projectSettingsSummary')+' → «Матеріали».','muted'),element('div',d.slides[page-1]||'На слайді немає витягнутого тексту.'));return;}await paintPage(out,page,()=>version===renderVersion);}
+async function renderDeck(){const version=++renderVersion,d=current.presentation,b=block(),out=$('slideView');out.replaceChildren();$('page').value=b.page??(d?index+1:0);$('page').max=d?.count||1;$('page').disabled=!d;$('removeDeck').disabled=!d;$('deckHelp').hidden=!!d;$('deckInfo').textContent=d?`${d.name} · ${d.count} слайдів${d.type==='text'?' · лише текст. Для оригінального вигляду завантаж PDF.':''}`:'Презентацію не додано.';if(!d){out.textContent='Можна тренуватися лише за текстом.';return;}const page=Number($('page').value);if(page<1||page>d.count){out.textContent='Слайд не зіставлено з презентацією. Вкажи номер слайда в презентації.';return;}if(d.type==='text'){out.append(element('p','Це текстовий перегляд. Щоб бачити оригінальний слайд, збережи PowerPoint як PDF і додай його в '+labelOf('projectSettingsSummary')+' → «Матеріали».','muted'),d.slides[page-1]?element('div',d.slides[page-1]):element('p','На слайді немає витягнутого тексту.','muted'));return;}await paintPage(out,page,()=>version===renderVersion);}
 function render(){const active=hasSpeech(current.blocks);$('speechMaterial').textContent=active?`${current.blocks.length} слайдів доповіді`:'Доповідь не додано';$('presentationMaterial').textContent=current.presentation?`${current.presentation.name} · ${current.presentation.count} слайдів`:'Презентацію не додано';$('removeSpeech').disabled=!active;$('removeDeck').disabled=!current.presentation;$('noSpeech').hidden=active;$('trainingArea').hidden=!active;if(!active)$('projectSettings').open=true;renderSummary();$('renameProject').value=current.name;$('projectName').textContent=current.name;if(!active){renderVersion++;return;}const b=block();$('renameProject').value=current.name;$('projectName').textContent=current.name;$('blockTitle').textContent=b.title;$('hint').textContent=b.hint||'';$('hintBox').hidden=!b.hint;$('hintBox').open=false;$('prev').disabled=index===0;$('next').disabled=index===current.blocks.length-1;$('editTitle').value=b.title;$('editText').value=b.text;$('editHint').value=b.hint||'';$('answer').value='';$('result').textContent='';stopVoice(true);renderPlan();renderSlideTimer();refreshStats();renderPractice();renderDeck();recorder.renderSlide();}
 function go(i){if(i<0||i>=current.blocks.length)return;slideRun=null;index=i;para=0;peek=false;seed=0;render();}
 let working=false; async function guarded(fn){if(working)return;working=true;const sections=[$('library'),$('workspace'),$('account'),$('homePage')];sections.forEach(x=>x.inert=true);try{say('');await fn();}catch(e){say(e.message||String(e));}finally{working=false;sections.forEach(x=>x.inert=false);}}
@@ -201,7 +202,7 @@ function renderRehearsals(){
   const shown=hist.slice(-12),top=Math.max(target,...shown.map(x=>x.seconds))*1.15||1;chart.hidden=false;
   if(target){const line=element('div',undefined,'target-line');line.style.bottom=(100*target/top)+'%';line.append(element('span','регламент'));chart.append(line);}
   for(const x of shown){const bar=element('div',undefined,'bar '+rehearsalVerdict(x.seconds,target).state);bar.style.height=Math.max(3,100*x.seconds/top)+'%';chart.append(bar);}
-  const when=at=>new Date(at).toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  const when=at=>new Date(at).toLocaleString(locale,{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   for(const x of hist.slice(-20).reverse()){
     const li=element('li'),v=rehearsalVerdict(x.seconds,target);
     li.append(element('span',when(x.at),'muted'),element('strong',formatClock(x.seconds)));
@@ -325,7 +326,7 @@ function prevSlide(){if(!marks.length)return;marks.pop();updateTimer();if(!$('st
 $('splitNext').onclick=nextSlide;$('splitPrev').onclick=prevSlide;
 function renderSplitResult(entry){
   const box=$('splitResult');box.replaceChildren();box.hidden=!entry;if(!entry)return;
-  const when=new Date(entry.at).toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  const when=new Date(entry.at).toLocaleString(locale,{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   box.append(element('h3',`По слайдах: репетиція ${when}`));
   const table=element('table',undefined,'split-table'),head=element('tr');
   for(const h of ['Слайд','План','Факт','Різниця'])head.append(element('th',h));
@@ -393,7 +394,7 @@ $('voiceCheck').onclick=()=>{
   if(!Recognition)return;
   if(recorder.active()){say('Спочатку зупини аудіозапис.');return;}
   const rec=new Recognition(),start=$('answer').value.trim(),v={rec,final:'',silent:false};
-  rec.lang='uk-UA';rec.continuous=true;rec.interimResults=true;
+  rec.lang=locale;rec.continuous=true;rec.interimResults=true;
   rec.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)v.final+=r[0].transcript+' ';else interim+=r[0].transcript;}$('answer').value=[start,v.final+interim].filter(Boolean).join(' ').trim();};
   rec.onerror=e=>{const why={'not-allowed':'Немає дозволу на мікрофон.','service-not-allowed':'Браузер не дозволяє розпізнавання мовлення.','network':'Для розпізнавання потрібен інтернет.','no-speech':'Не почула мовлення — спробуй ще раз.','audio-capture':'Мікрофон не знайдено.'}[e.error]||('Помилка розпізнавання: '+e.error);if(voice===v)voice=null;v.silent=true;renderVoice(why);};
   // Chrome stops after a pause in speech; keep listening until the user presses stop.

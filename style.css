@@ -193,3 +193,4 @@ progress.mini{height:8px;margin:.15rem 0 .35rem;max-width:320px}
 .stage-bar{display:flex;flex-wrap:wrap;justify-content:center;gap:.5rem}.stage-bar button{background:#1c2a3d;color:#eef3f8;border-color:#3a506b}.stage-bar button:hover{background:#26384f}.stage-bar button.primary{background:#2f6fb0;border-color:#2f6fb0}.stage-bar button[aria-pressed=true]{background:#3a506b}
 @media(max-width:800px){.stage-clocks{font-size:1rem;gap:.8rem}.rs-clock{margin-left:0}}
 .letters-toggle{margin:.5rem 0 .2rem;font-size:.95rem}.letters-toggle:has(input:disabled){opacity:.55}
+.lang-select{width:auto;margin:0 .4rem;padding:.25rem .4rem;font-size:.85rem;border-radius:999px;background:transparent;color:inherit;border:1px solid currentColor;opacity:.85}.lang-select option{color:#182539}
