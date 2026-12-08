@@ -45,3 +45,23 @@ test('en: composed messages are translated piece by piece, user content is left 
   assert.equal(t('Робота з даними'), 'Робота з даними');
   assert.equal(t('Already English'), 'Already English');
 });
+
+test('en: messages built in code are translated', async () => {
+  const t = makeTranslator((await import('../lang-en.mjs')).default);
+  const samples = [
+    'Скинути таймер? 02:10 не буде зараховано як репетицію. Запис голосу цієї спроби теж не збережеться.',
+    'Ще не зараховано: 00:12 — менше мінімуму 02:26. Продовж таймер або натисни «Скинути таймер».',
+    '«Вступ» позначено як «✓ Вивчено». Наступне повторення через 8 год.',
+    'deck.pptx · 4 слайди · лише текст. Для оригінального вигляду завантаж PDF.',
+    '18 слайдів · презентація PDF · регламент 09:45',
+    'Цей проєкт видалено в іншій вкладці або на іншому пристрої.',
+    'Проєкт одночасно змінено в іншій вкладці або на іншому пристрої. Збережено версію з цієї вкладки.',
+    'Збіг слів: 76%\nПропущено: слово',
+    '■ Зупинити запис · 00:05 / 00:25',
+    'Помилка розпізнавання: network',
+  ];
+  for (const s of samples) assert.notEqual(t(s), s, s);
+  assert.equal(t('Натисни «Скинути таймер».'), 'Натисни «Скинути таймер».', 'unknown text is left as is');
+  assert.equal(t('«Зелений двір» · 4 слайди'), '«Зелений двір» · 4 slides', 'quotes around the user’s own titles stay');
+  assert.equal(t('Конфлікт версій — натисни «Retry saving»'), 'Version conflict — press “Retry saving”');
+});

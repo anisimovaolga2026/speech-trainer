@@ -26,7 +26,7 @@ const CYRILLIC = /[А-Яа-яЇїІіЄєҐґ]/;
 // built from smaller messages ("Репетицію зараховано: {0} — {1}.") come out fully translated.
 // Text with no translation is returned unchanged.
 export function makeTranslator(dict) {
-  const exact = new Map(), patterns = [], cache = new Map();
+  const exact = new Map(), patterns = [], cache = new Map(), finish = dict.finish;
   for (const [key, value] of Object.entries(dict.strings || {})) {
     if (/\{\d\}/.test(key)) {
       const order = [];
@@ -57,11 +57,13 @@ export function makeTranslator(dict) {
   const t = text => {
     if (typeof text !== 'string') return text;
     const key = norm(text);
-    if (!key || !CYRILLIC.test(key)) return text;
+    if (!key) return text;
+    if (!CYRILLIC.test(key)) return finish && /[«»]/.test(text) ? finish(text) : text;
     if (!cache.has(key)) cache.set(key, translate(key));
     const out = cache.get(key);
     if (out === null) return text;
-    return (/^\s/.test(text) ? ' ' : '') + out + (/\s$/.test(text) ? ' ' : '');
+    const result = (/^\s/.test(text) ? ' ' : '') + out + (/\s$/.test(text) ? ' ' : '');
+    return finish ? finish(result) : result;
   };
   t.has = text => translate(norm(text)) !== null;
   return t;
@@ -80,7 +82,8 @@ function translateText(node) {
   if (out !== v) node.nodeValue = out;
 }
 function translateAttrs(el) {
-  if (skipped(el) && !el.matches('#practice > button')) return;
+  // A text field's own hints are interface text; only what the user typed in it is left alone.
+  if (skipped(el) && !el.matches('#practice > button, textarea')) return;
   for (const a of ATTRS) {
     const v = el.getAttribute(a);
     if (v) { const out = t(v); if (out !== v) el.setAttribute(a, out); }
