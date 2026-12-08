@@ -2,7 +2,7 @@ import {parseRoute,authHash,routeHash} from './router.mjs';
 import {TEXT} from './ui-text.mjs';
 import {createRecorder} from './audio.mjs';
 import {configured,getClient,unwrap,loadWorkspace,writeWorkspace,cloudBlob} from './cloud.mjs';
-import {splitSpeech,maskIndices,compareText,newProject,validateProject,separateHint,migrateHints,hasSpeech,requireSpeech,replaceSpeechBlocks,mergeWorkspace,nextForReview,targetSeconds,rehearsalMinimum,formatClock,formatTotal,rehearsalVerdict,addRehearsal,removeRehearsal} from './core.mjs';
+import {splitSpeech,maskIndices,compareText,newProject,validateProject,separateHint,migrateHints,hasSpeech,requireSpeech,replaceSpeechBlocks,mergeWorkspace,nextForReview,targetSeconds,rehearsalMinimum,formatClock,formatTotal,rehearsalVerdict,addRehearsal,removeRehearsal,slideSeconds,stripDuration,blockSeconds,migrateDurations,titleWithDuration,formatPlan,dueBlocks,reviewDueAt,markStatus,formatWhen,firstLetters,splitDurations} from './core.mjs';
 const $=id=>document.getElementById(id), store='speechtrainer-v1';
 // Name a control by its current visible label, so messages never go stale when a button is renamed.
 const labelOf=id=>'«'+(document.getElementById(id)?.textContent||'').trim()+'»';
@@ -19,6 +19,7 @@ let noticeTimer,noticeId=0;
 function notice(text,{action,onAction,timeout=0}={}){clearTimeout(noticeTimer);const box=$('notice'),id=++noticeId;box.replaceChildren();if(!text)return;const msg=element('span',text,'notice-text');box.append(msg);if(action){const b=element('button',action,'notice-action');b.onclick=()=>{if(id!==noticeId)return;notice('');onAction();};box.append(b);}const close=element('button','✕','notice-close');close.setAttribute('aria-label','Закрити повідомлення');close.onclick=()=>notice('');box.append(close);if(timeout)noticeTimer=setTimeout(()=>{if(id===noticeId)notice('');},timeout);}
 const say=s=>notice(s||''),flash=s=>notice(s,{timeout:3000});const save=()=>{if(uid){dirty=true;pending=JSON.parse(JSON.stringify(projects));setSync('Очікує синхронізації…','pending');$('syncNow').hidden=true;clearTimeout(syncTimer);syncTimer=setTimeout(()=>flush().catch(e=>say(e.message)),500);return;}try{localStorage.setItem(store,JSON.stringify(projects));}catch(e){say('Не вдалося зберегти зміни: сховище заповнене або недоступне. Експортуй JSON.');}};
 const recorder=createRecorder({owner:()=>uid,project:()=>current,block:()=>current?.blocks[index],notify:say,onSaved:onRecordingSaved});
+let pdfLoading=null;
 const db=()=>new Promise((res,rej)=>{const r=indexedDB.open('speechtrainer-files',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});
 async function blobStore(mode,id,blob){if(uid)return cloudBlob(cloud,uid,mode,id,blob);return localBlob(mode,id,blob);}
 async function localBlob(mode,id,blob){const d=await db();return new Promise((res,rej)=>{const t=d.transaction('files',mode==='get'?'readonly':'readwrite'),s=t.objectStore('files'),r=mode==='get'?s.get(id):mode==='delete'?s.delete(id):s.put(blob,id);t.oncomplete=()=>{d.close();res(r.result)};t.onerror=()=>{d.close();rej(t.error)};});}
@@ -39,7 +40,8 @@ function openedMap(){try{const v=JSON.parse(localStorage.getItem(openedKey)||'{}
 function rememberOpened(id){const m=openedMap();m[id]=new Date().toISOString();try{localStorage.setItem(openedKey,JSON.stringify(m));}catch{}}
 function projectFacts(p){
   const n=p.blocks.length,known=p.blocks.filter(b=>b.status==='known').length,last=(p.rehearsalHistory||[]).at(-1),target=targetSeconds(p),opened=openedMap()[p.id];
-  const parts=[`Вивчено ${known} з ${n} слайдів`,`репетицій: ${p.rehearsals||0}`];
+  const parts=[`Вивчено ${known} з ${n} слайдів`,`репетицій: ${p.rehearsals||0}`],due=dueBlocks(p.blocks).length;
+  if(due)parts.unshift(`🔔 до повторення: ${due}`);
   if(last){const v=rehearsalVerdict(last.seconds,target);parts.push(`остання ${formatClock(last.seconds)}${v.text?` (${v.text})`:''}`);}
   if(typeof opened==='string')parts.push(`відкрито ${new Date(opened).toLocaleDateString('uk-UA',{day:'2-digit',month:'2-digit'})}`);
   return {pct:n?Math.round(100*known/n):0,text:parts.join(' · ')};
@@ -55,14 +57,34 @@ if(uid){const local=localProjects().filter(p=>Array.isArray(p?.blocks)&&!project
 renderContinue();}
 $('newProjectToggle').onclick=()=>{const d=$('newProjectCard');d.open=true;d.scrollIntoView({behavior:'smooth',block:'start'});$('name').focus({preventScroll:true});};
 async function moveLocal(list){let moved=0;for(const p of list){if(projects.some(x=>x.id===p.id))continue;const copy=clone(p);if(copy.presentation?.type==='pdf'){const blob=await localBlob('get',copy.id).catch(()=>null);if(blob)await cloudBlob(cloud,uid,'put',copy.id,blob);else copy.presentation=null;}projects.push(copy);moved++;}save();await flush();renderLibrary();say(`Перенесено в акаунт: ${moved}. Локальні копії залишаються в цьому браузері; аудіозаписи не переносяться.`);}
-function open(p){current=p;$('speechEditor').hidden=true;$('allSpeech').value='';if(migrateHints(p)){save();say('Тези перенесено в підказки. Статуси й рівні збережено; попередні оцінки збігу змінених слайдів скинуто.');}index=0;para=0;seed=0;peek=false;elapsed=timers.get(p.id)||0;timerStart=null;rememberOpened(p.id);$('projectSettings').open=false;setTab(tab);updateTimer();$('library').hidden=true;$('workspace').hidden=false;render();recorder.refresh();}
-function refreshStats(){const known=current.blocks.filter(b=>b.status==='known').length, review=current.blocks.filter(b=>b.status==='review').length, scores=current.blocks.filter(b=>Number.isFinite(b.score)).map(b=>b.score);const pct=Math.round(100*known/current.blocks.length);const hist=current.rehearsalHistory||[],last=hist.at(-1),target=targetSeconds(current),verdict=last?rehearsalVerdict(last.seconds,target):null;$('stats').replaceChildren();for(const [n,v,tip,state] of [[`${TEXT.stats.known.name} (${known} з ${current.blocks.length})`,`${pct}%`,TEXT.stats.known.tip],[TEXT.stats.review.name,review,TEXT.stats.review.tip],[TEXT.stats.accuracy.name,scores.length?Math.round(scores.reduce((a,b)=>a+b,0)/scores.length)+'%':'—',`${TEXT.stats.accuracy.tip} (${labelOf('checkSummary')})`],[TEXT.stats.rehearsals.name,current.rehearsals||0,TEXT.stats.rehearsals.tip],[TEXT.stats.last.name,last?formatClock(last.seconds):'—',last?(verdict.text?`${verdict.text} (регламент ${formatClock(target)})`:TEXT.stats.last.noTarget):TEXT.stats.last.none,verdict?.state],[TEXT.stats.total.name,formatTotal(hist.reduce((a,b)=>a+b.seconds,0)),TEXT.stats.total.tip]]){const s=element('div',undefined,'stat');s.title=tip;if(state)s.dataset.state=state;s.append(element('strong',String(v)),element('small',n));$('stats').append(s);}renderRehearsals();renderSummary();$('progress').value=pct;$('nav').replaceChildren();current.blocks.forEach((b,i)=>{const x=element('button',`${i+1}${b.status==='known'?' ✓':b.status==='review'?' ↻':''}`,i===index?'active':b.status==='known'?'known':b.status==='review'?'review':'');x.title=`${b.title}\n${b.status==='known'?'Вивчено':b.status==='review'?'Треба повторити':'Ще не вивчено'} · приховано ${b.level||0}% · точність ${b.score==null?'не перевіряли':b.score+'%'}`;x.setAttribute('aria-label',`Слайд ${i+1}: ${b.status==='known'?'вивчено':b.status==='review'?'треба повторити':'ще не вивчено'}`);x.onclick=()=>go(i);$('nav').append(x);});}
-function renderPractice(){const p=paragraphs();para=Math.min(para,Math.max(0,p.length-1));$('paraNav').hidden=!$('paragraph').checked;$('paraNum').textContent=`${para+1} / ${p.length||1}`;$('paraPrev').disabled=para===0;$('paraNext').disabled=para>=p.length-1;const value=block().level||0;$('range').value=value;$('percent').textContent=value+'%';$('peek').textContent=peek?TEXT.peek.hide:TEXT.peek.show;$('levels').replaceChildren();for(const l of [0,25,50,75,100]){const b=element('button',l+'%',value===l?'active':'');b.onclick=()=>setLevel(l);$('levels').append(b);}
-const text=practiceText(),out=$('practice');out.replaceChildren();if(value===100&&!peek){out.textContent='Відтвори текст із пам’яті, дивлячись на презентацію.';return;}if(peek||value===0){out.textContent=text;return;}const hidden=maskIndices(text,value,seed);let i=0;for(const token of text.split(/(\s+)/)){if(!token)continue;if(/^\s+$/.test(token)){out.append(document.createTextNode(token));continue;}if(hidden.has(i++)){const b=element('button','_____','blank');b.setAttribute('aria-label','Відкрити приховане слово');b.onclick=()=>{b.textContent=token;b.classList.remove('blank');b.disabled=true;};out.append(b);}else out.append(document.createTextNode(token));}}
-function setLevel(v){block().level=v;peek=false;save();renderPractice();refreshStats();}
-let pdfCache=null;async function renderDeck(){const version=++renderVersion,d=current.presentation,b=block(),out=$('slideView');out.replaceChildren();$('page').value=b.page??(d?index+1:0);$('page').max=d?.count||1;$('page').disabled=!d;$('removeDeck').disabled=!d;$('deckHelp').hidden=!!d;$('deckInfo').textContent=d?`${d.name} · ${d.count} слайдів${d.type==='text'?' · лише текст. Для оригінального вигляду завантаж PDF.':''}`:'Презентацію не додано.';if(!d){out.textContent='Можна тренуватися лише за текстом.';return;}const page=Number($('page').value);if(page<1||page>d.count){out.textContent='Слайд не зіставлено з презентацією. Вкажи номер слайда в презентації.';return;}if(d.type==='text'){out.append(element('p','Це текстовий перегляд. Щоб бачити оригінальний слайд, збережи PowerPoint як PDF і додай його в '+labelOf('projectSettingsSummary')+' → «Матеріали».','muted'),element('div',d.slides[page-1]||'На слайді немає витягнутого тексту.'));return;}try{out.textContent='Завантаження слайда…';if(!pdfCache||pdfCache.id!==current.id){if(pdfCache)await pdfCache.doc.destroy();pdfCache=null;const id=current.id,blob=await blobStore('get',id);if(!blob)throw Error('PDF презентації не знайдено. Додай презентацію повторно.');const doc=await pdf(blob);if(version!==renderVersion){await doc.destroy();return;}pdfCache={id,doc};}const pg=await pdfCache.doc.getPage(page),vp=pg.getViewport({scale:Math.min(4,Math.max(2.5,1.6*(globalThis.devicePixelRatio||1)))}),c=document.createElement('canvas');c.width=Math.ceil(vp.width);c.height=Math.ceil(vp.height);await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;if(version===renderVersion)out.replaceChildren(c);}catch(e){if(version===renderVersion)out.textContent=e.message;}}
-function render(){const active=hasSpeech(current.blocks);$('speechMaterial').textContent=active?`${current.blocks.length} слайдів доповіді`:'Доповідь не додано';$('presentationMaterial').textContent=current.presentation?`${current.presentation.name} · ${current.presentation.count} слайдів`:'Презентацію не додано';$('removeSpeech').disabled=!active;$('removeDeck').disabled=!current.presentation;$('noSpeech').hidden=active;$('trainingArea').hidden=!active;if(!active)$('projectSettings').open=true;renderSummary();$('renameProject').value=current.name;$('projectName').textContent=current.name;if(!active){renderVersion++;return;}const b=block();$('renameProject').value=current.name;$('projectName').textContent=current.name;$('blockTitle').textContent=b.title;$('hint').textContent=b.hint||'';$('hintBox').hidden=!b.hint;$('hintBox').open=false;$('prev').disabled=index===0;$('next').disabled=index===current.blocks.length-1;$('editTitle').value=b.title;$('editText').value=b.text;$('editHint').value=b.hint||'';$('answer').value='';$('result').textContent='';refreshStats();renderPractice();renderDeck();recorder.renderSlide();}
-function go(i){if(i<0||i>=current.blocks.length)return;index=i;para=0;peek=false;seed=0;render();}
+function open(p){current=p;$('speechEditor').hidden=true;$('allSpeech').value='';if(migrateHints(p)){save();say('Тези перенесено в підказки. Статуси й рівні збережено; попередні оцінки збігу змінених слайдів скинуто.');}if(migrateDurations(p))save();index=0;para=0;seed=0;peek=false;elapsed=timers.get(p.id)||0;marks=marksMap.get(p.id)||[];timerStart=null;slideRun=null;rememberOpened(p.id);$('projectSettings').open=false;setTab(tab);updateTimer();$('library').hidden=true;$('workspace').hidden=false;render();recorder.refresh();}
+function refreshStats(){const known=current.blocks.filter(b=>b.status==='known').length, review=current.blocks.filter(b=>b.status==='review').length, scores=current.blocks.filter(b=>Number.isFinite(b.score)).map(b=>b.score);const pct=Math.round(100*known/current.blocks.length);const hist=current.rehearsalHistory||[],last=hist.at(-1),target=targetSeconds(current),verdict=last?rehearsalVerdict(last.seconds,target):null;$('stats').replaceChildren();for(const [n,v,tip,state] of [[`${TEXT.stats.known.name} (${known} з ${current.blocks.length})`,`${pct}%`,TEXT.stats.known.tip],[TEXT.stats.review.name,review,TEXT.stats.review.tip],[TEXT.stats.accuracy.name,scores.length?Math.round(scores.reduce((a,b)=>a+b,0)/scores.length)+'%':'—',`${TEXT.stats.accuracy.tip} (${labelOf('checkSummary')})`],[TEXT.stats.rehearsals.name,current.rehearsals||0,TEXT.stats.rehearsals.tip],[TEXT.stats.last.name,last?formatClock(last.seconds):'—',last?(verdict.text?`${verdict.text} (регламент ${formatClock(target)})`:TEXT.stats.last.noTarget):TEXT.stats.last.none,verdict?.state],[TEXT.stats.total.name,formatTotal(hist.reduce((a,b)=>a+b.seconds,0)),TEXT.stats.total.tip]]){const s=element('div',undefined,'stat');s.title=tip;if(state)s.dataset.state=state;s.append(element('strong',String(v)),element('small',n));$('stats').append(s);}renderRehearsals();renderSummary();renderDue();const dueSet=new Set(dueBlocks(current.blocks));$('progress').value=pct;$('nav').replaceChildren();current.blocks.forEach((b,i)=>{const x=element('button',`${i+1}${b.status==='known'?' ✓':b.status==='review'?' ↻':''}`,i===index?'active':b.status==='known'?'known':b.status==='review'?'review':'');const plan=blockSeconds(b),isDueNow=dueSet.has(i);if(isDueNow)x.classList.add('due');x.title=`${b.title}\n${b.status==='known'?'Вивчено':b.status==='review'?'Треба повторити':'Ще не вивчено'} · приховано ${b.letters?'перші літери':(b.level||0)+'%'} · точність ${b.score==null?'не перевіряли':b.score+'%'}${plan?` · план ${formatPlan(plan)}`:''}${isDueNow?' · час повторити':''}`;x.setAttribute('aria-label',`Слайд ${i+1}: ${b.status==='known'?'вивчено':b.status==='review'?'треба повторити':'ще не вивчено'}`);x.onclick=()=>go(i);$('nav').append(x);});}
+function renderPractice(){const p=paragraphs();para=Math.min(para,Math.max(0,p.length-1));$('paraNav').hidden=!$('paragraph').checked;$('paraNum').textContent=`${para+1} / ${p.length||1}`;$('paraPrev').disabled=para===0;$('paraNext').disabled=para>=p.length-1;const value=block().level||0;$('range').value=value;$('percent').textContent=value+'%';$('peek').textContent=peek?TEXT.peek.hide:TEXT.peek.show;const letters=!!block().letters;$('levels').replaceChildren();for(const l of [0,25,50,75,100]){const b=element('button',l+'%',value===l&&!letters?'active':'');b.onclick=()=>setLevel(l);$('levels').append(b);}const lb=element('button','Перші літери',letters?'active':'');lb.title='Показує лише першу літеру кожного слова. Натисни літеру, щоб побачити слово.';lb.onclick=()=>{block().letters=true;peek=false;save();renderPractice();refreshStats();};$('levels').append(lb);
+const text=practiceText(),out=$('practice');out.replaceChildren();if(letters&&!peek){for(const token of text.split(/(\s+)/)){if(!token)continue;const f=/^\s+$/.test(token)?null:firstLetters(token);if(!f){out.append(document.createTextNode(token));continue;}const b=element('button',f.lead+f.first+(f.rest?'…':'')+f.tail,'letter');b.setAttribute('aria-label','Показати слово');b.onclick=()=>{b.textContent=token;b.disabled=true;b.classList.add('shown');};out.append(b);}return;}if(value===100&&!peek){out.textContent='Відтвори текст із пам’яті, дивлячись на презентацію.';return;}if(peek||value===0){out.textContent=text;return;}const hidden=maskIndices(text,value,seed);let i=0;for(const token of text.split(/(\s+)/)){if(!token)continue;if(/^\s+$/.test(token)){out.append(document.createTextNode(token));continue;}if(hidden.has(i++)){const b=element('button','_____','blank');b.setAttribute('aria-label','Відкрити приховане слово');b.onclick=()=>{b.textContent=token;b.classList.remove('blank');b.disabled=true;};out.append(b);}else out.append(document.createTextNode(token));}}
+function setLevel(v){block().level=v;delete block().letters;peek=false;save();renderPractice();refreshStats();}
+let pdfCache=null;
+// One open PDF per project, shared by the slide card and the stage, loaded once even when both ask at the same time.
+async function deckDoc(){
+  if(pdfCache?.id===current.id)return pdfCache.doc;
+  const id=current.id;
+  if(pdfLoading?.id!==id)pdfLoading={id,p:(async()=>{if(pdfCache){await pdfCache.doc.destroy();pdfCache=null;}const blob=await blobStore('get',id);if(!blob)throw Error('PDF презентації не знайдено. Додай презентацію повторно.');return pdf(blob);})()};
+  const loading=pdfLoading;let doc;
+  try{doc=await loading.p;}finally{if(pdfLoading===loading)pdfLoading=null;}
+  if(current?.id!==id){if(pdfCache?.doc!==doc)await doc.destroy();return null;}
+  if(pdfCache?.id!==id)pdfCache={id,doc};
+  return pdfCache.doc;
+}
+// Draws one presentation page into a container. alive() says whether the result is still wanted.
+async function paintPage(out,page,alive){
+  const d=current.presentation;
+  if(!d){out.textContent='Презентацію не додано.';return;}
+  if(!(page>=1&&page<=d.count)){out.textContent='Слайд не зіставлено з презентацією.';return;}
+  if(d.type==='text'){out.replaceChildren(element('div',d.slides[page-1]||'На слайді немає витягнутого тексту.'));return;}
+  try{out.textContent='Завантаження слайда…';const doc=await deckDoc();if(!doc||!alive())return;const pg=await doc.getPage(page),vp=pg.getViewport({scale:Math.min(4,Math.max(2.5,1.6*(globalThis.devicePixelRatio||1)))}),c=document.createElement('canvas');c.width=Math.ceil(vp.width);c.height=Math.ceil(vp.height);await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;if(alive())out.replaceChildren(c);}catch(e){if(alive())out.textContent=e.message;}
+}
+async function renderDeck(){const version=++renderVersion,d=current.presentation,b=block(),out=$('slideView');out.replaceChildren();$('page').value=b.page??(d?index+1:0);$('page').max=d?.count||1;$('page').disabled=!d;$('removeDeck').disabled=!d;$('deckHelp').hidden=!!d;$('deckInfo').textContent=d?`${d.name} · ${d.count} слайдів${d.type==='text'?' · лише текст. Для оригінального вигляду завантаж PDF.':''}`:'Презентацію не додано.';if(!d){out.textContent='Можна тренуватися лише за текстом.';return;}const page=Number($('page').value);if(page<1||page>d.count){out.textContent='Слайд не зіставлено з презентацією. Вкажи номер слайда в презентації.';return;}if(d.type==='text'){out.append(element('p','Це текстовий перегляд. Щоб бачити оригінальний слайд, збережи PowerPoint як PDF і додай його в '+labelOf('projectSettingsSummary')+' → «Матеріали».','muted'),element('div',d.slides[page-1]||'На слайді немає витягнутого тексту.'));return;}await paintPage(out,page,()=>version===renderVersion);}
+function render(){const active=hasSpeech(current.blocks);$('speechMaterial').textContent=active?`${current.blocks.length} слайдів доповіді`:'Доповідь не додано';$('presentationMaterial').textContent=current.presentation?`${current.presentation.name} · ${current.presentation.count} слайдів`:'Презентацію не додано';$('removeSpeech').disabled=!active;$('removeDeck').disabled=!current.presentation;$('noSpeech').hidden=active;$('trainingArea').hidden=!active;if(!active)$('projectSettings').open=true;renderSummary();$('renameProject').value=current.name;$('projectName').textContent=current.name;if(!active){renderVersion++;return;}const b=block();$('renameProject').value=current.name;$('projectName').textContent=current.name;$('blockTitle').textContent=b.title;$('hint').textContent=b.hint||'';$('hintBox').hidden=!b.hint;$('hintBox').open=false;$('prev').disabled=index===0;$('next').disabled=index===current.blocks.length-1;$('editTitle').value=b.title;$('editText').value=b.text;$('editHint').value=b.hint||'';$('answer').value='';$('result').textContent='';stopVoice(true);renderPlan();renderSlideTimer();refreshStats();renderPractice();renderDeck();recorder.renderSlide();}
+function go(i){if(i<0||i>=current.blocks.length)return;slideRun=null;index=i;para=0;peek=false;seed=0;render();}
 let working=false; async function guarded(fn){if(working)return;working=true;const sections=[$('library'),$('workspace'),$('account'),$('homePage')];sections.forEach(x=>x.inert=true);try{say('');await fn();}catch(e){say(e.message||String(e));}finally{working=false;sections.forEach(x=>x.inert=false);}}
 function updateCreateAvailability(){const valid=hasSpeech(splitSpeech($('speech').value));$('create').disabled=!valid;$('speechRequired').hidden=valid;}
 $('speech').addEventListener('input',updateCreateAvailability);
@@ -71,13 +93,13 @@ $('speechFile').onchange=()=>guarded(async()=>{const f=$('speechFile').files[0];
 $('create').onclick=()=>guarded(async()=>{const name=$('name').value.trim()||'Новий проєкт',text=$('speech').value;const blocks=requireSpeech(splitSpeech(text)),f=$('deckFile').files[0];if(blocks.length>500)throw Error('Не більше 500 слайдів.');const p=newProject(name,blocks);if(f)await attach(p,f);projects.push(p);save();$('name').value='';$('speech').value='';updateCreateAvailability();$('speechFile').value='';$('deckFile').value='';$('newProjectCard').open=false;navigate('project',p.id);});
 $('demo').onclick=()=>guarded(async()=>{const res=await fetch('./examples/demo.json');if(!res.ok)throw Error('Не вдалося завантажити приклад.');const demo=await res.json();const p=newProject(demo.name,requireSpeech(demo.blocks));p.presentation=demo.presentation;p.blocks.forEach((b,i)=>b.page=i+1);projects.push(p);save();navigate('project',p.id);});
 $('homeDemo').onclick=()=>$('demo').click();$('prev').onclick=()=>go(index-1);$('next').onclick=()=>go(index+1);$('range').oninput=e=>setLevel(Number(e.target.value));$('peek').onclick=()=>{peek=!peek;renderPractice();};$('shuffle').onclick=()=>{seed++;peek=false;renderPractice();};$('paragraph').onchange=()=>{para=0;renderPractice();};$('paraPrev').onclick=()=>{para--;renderPractice();};$('paraNext').onclick=()=>{para++;renderPractice();};
-for(const btn of document.querySelectorAll('[data-status]'))btn.onclick=()=>{block().status=btn.dataset.status;block().lastReview=new Date().toISOString();save();refreshStats();flash(btn.dataset.status==='new'?`«${block().title}»: статус скинуто`:`«${block().title}» позначено як «${btn.textContent}»`);};
+for(const btn of document.querySelectorAll('[data-status]'))btn.onclick=()=>{const b=block();markStatus(b,btn.dataset.status);save();refreshStats();renderPlan();const next=b.status==='known'?reviewDueAt(b):null;flash(btn.dataset.status==='new'?`«${b.title}»: статус скинуто`:`«${b.title}» позначено як «${btn.textContent}»`+(next?`. Наступне повторення ${formatWhen(next)}.`:''));};
 $('review').onclick=()=>{const i=nextForReview(current.blocks,index);if(i<0)return;const b=current.blocks[i];go(i);if(b.status==='known')flash('Невивчених слайдів немає — відкрито наступний для закріплення');};
 $('check').onclick=()=>guarded(()=>{if(!$('answer').value.trim())throw Error('Спочатку введи текст із пам’яті.');if(!practiceText().trim())throw Error('Спочатку додай текст доповіді.');const r=compareText(practiceText(),$('answer').value);$('result').textContent=`Збіг слів: ${r.score}%\n${r.changes.length?r.changes.join('\n'):'Відмінностей немає.'}`;if(!$('paragraph').checked){block().score=r.score;block().attempts=(block().attempts||0)+1;(block().history??=[]).push({score:r.score,at:new Date().toISOString()});block().history=block().history.slice(-100);block().lastReview=new Date().toISOString();save();refreshStats();}});
-$('saveEdit').onclick=()=>{const b=block(),extracted=separateHint($('editText').value,$('editHint').value),t=extracted.text;if(t!==b.text){b.status='new';b.score=null;b.attempts=0;b.history=[];b.level=0;}b.title=$('editTitle').value.trim()||`Слайд ${index+1}`;b.text=t;b.hint=extracted.hint;para=0;save();render();};
+$('saveEdit').onclick=()=>{const b=block(),extracted=separateHint($('editText').value,$('editHint').value),t=extracted.text;if(t!==b.text){b.status='new';b.score=null;b.attempts=0;b.history=[];b.level=0;}const typed=$('editTitle').value.trim()||`Слайд ${index+1}`,fromTitle=slideSeconds(typed);b.title=stripDuration(typed);if(fromTitle)b.seconds=fromTitle;b.text=t;b.hint=extracted.hint;para=0;save();render();};
 $('addBlock').onclick=()=>{current.blocks.splice(index+1,0,{title:'Новий слайд',text:'',hint:'',level:0,status:'new',score:null,attempts:0,page:0});save();go(index+1);};$('removeBlock').onclick=()=>{if(current.blocks.length===1){say('Залиши хоча б один слайд.');return;}if(confirm('Видалити цей слайд і його прогрес?')){current.blocks.splice(index,1);save();go(Math.min(index,current.blocks.length-1));}};function move(delta){const j=index+delta;if(j<0||j>=current.blocks.length)return;[current.blocks[index],current.blocks[j]]=[current.blocks[j],current.blocks[index]];save();go(j);}$('moveUp').onclick=()=>move(-1);$('moveDown').onclick=()=>move(1);
-$('replaceDeck').onchange=()=>guarded(async()=>{const f=$('replaceDeck').files[0];if(!f)return;await attach(current,f);if(pdfCache){await pdfCache.doc.destroy();pdfCache=null;}save();render();$('replaceDeck').value='';});$('removeDeck').onclick=()=>guarded(async()=>{if(!confirm('Видалити презентацію? Текст доповіді та прогрес залишаться.'))return;if(current.presentation?.type==='pdf')await blobStore('delete',current.id);if(pdfCache){await pdfCache.doc.destroy();pdfCache=null;}current.presentation=null;current.blocks.forEach(b=>b.page=0);save();render();});$('page').onchange=()=>{block().page=Number($('page').value);save();renderDeck();};
-function speechAsText(blocks){return blocks.map((b,i)=>{const title=/^(?:Слайд|Slide)\s+\d+/i.test(b.title)?b.title:`Слайд ${i+1}. ${b.title}`;return [title,b.hint?'Теза: '+b.hint:'',b.text].filter(Boolean).join('\n\n');}).join('\n\n');}
+$('replaceDeck').onchange=()=>guarded(async()=>{const f=$('replaceDeck').files[0];if(!f)return;await attach(current,f);pdfLoading=null;if(pdfCache){await pdfCache.doc.destroy();pdfCache=null;}save();render();$('replaceDeck').value='';});$('removeDeck').onclick=()=>guarded(async()=>{if(!confirm('Видалити презентацію? Текст доповіді та прогрес залишаться.'))return;if(current.presentation?.type==='pdf')await blobStore('delete',current.id);if(pdfCache){await pdfCache.doc.destroy();pdfCache=null;}pdfLoading=null;current.presentation=null;current.blocks.forEach(b=>b.page=0);save();render();});$('page').onchange=()=>{block().page=Number($('page').value);save();renderDeck();};
+function speechAsText(blocks){return blocks.map((b,i)=>{const t=titleWithDuration(b),title=/^(?:Слайд|Slide)\s+\d+/i.test(t)?t:`Слайд ${i+1}. ${t}`;return [title,b.hint?'Теза: '+b.hint:'',b.text].filter(Boolean).join('\n\n');}).join('\n\n');}
 function applySpeech(text){if(recorder.active())throw Error('Спочатку заверши аудіозапис.');const next=requireSpeech(splitSpeech(text));if(next.length>500)throw Error('Не більше 500 слайдів.');const unchanged=next.every((b,i)=>current.blocks[i]?.title===b.title&&current.blocks[i]?.text===b.text)&&next.length===current.blocks.length;if(!unchanged&&!confirm('Оновити доповідь? Прогрес незмінених слайдів залишиться, змінених — скинеться.'))return false;current.blocks=replaceSpeechBlocks(current.blocks,next,current.presentation?.count||0);resetTimer();index=0;para=0;peek=false;seed=0;$('speechEditor').hidden=true;$('allSpeech').value='';save();render();say('Доповідь оновлено.');return true;}
 $('replaceSpeech').onchange=()=>guarded(async()=>{const f=$('replaceSpeech').files[0];try{if(f)applySpeech(await readSpeech(f));}finally{$('replaceSpeech').value='';}});
 $('editSpeechAll').onclick=()=>{if(!$('speechEditor').hidden)return;$('allSpeech').value=hasSpeech(current.blocks)?speechAsText(current.blocks):'';$('speechEditor').hidden=false;$('allSpeech').focus();};
@@ -86,10 +108,11 @@ $('saveSpeechAll').onclick=()=>guarded(()=>applySpeech($('allSpeech').value));
 $('removeSpeech').onclick=()=>guarded(()=>{if(recorder.active())throw Error('Спочатку заверши аудіозапис.');if(!confirm('Видалити всю доповідь і прогрес її слайдів? Презентація та проєкт залишаться.'))return;current.blocks=[];current.rehearsals=0;current.rehearsalHistory=[];resetTimer();index=0;$('speechEditor').hidden=true;$('allSpeech').value='';save();render();say('Доповідь видалено. Додай новий текст для тренування.');});
 // ---- Full rehearsal timer ----
 // Time is kept per project for this tab, so leaving a project pauses the run instead of losing it.
-const timers=new Map();
+const timers=new Map(),marksMap=new Map();
+let marks=[];
 const timerSeconds=()=>Math.floor((elapsed+(timerStart?Date.now()-timerStart:0))/1000);
-function stashTimer(){if(!current)return;if(timerStart){elapsed+=Date.now()-timerStart;timerStart=null;}if(elapsed)timers.set(current.id,elapsed);else timers.delete(current.id);}
-function resetTimer(){timerStart=null;elapsed=0;if(current)timers.delete(current.id);updateTimer();}
+function stashTimer(){if(!current)return;if(timerStart){elapsed+=Date.now()-timerStart;timerStart=null;}if(elapsed){timers.set(current.id,elapsed);marksMap.set(current.id,marks);}else{timers.delete(current.id);marksMap.delete(current.id);}}
+function resetTimer(){timerStart=null;elapsed=0;marks=[];if(current){timers.delete(current.id);marksMap.delete(current.id);}updateTimer();}
 function updateTimer(){
   if(!current)return;
   const t=timerSeconds(),target=targetSeconds(current);
@@ -100,6 +123,7 @@ function updateTimer(){
   $('rehearsal').disabled=!t;
   $('timerReset').disabled=!t;
   $('tabTimer').textContent=t?` · ${formatClock(t)}${timerStart?' ●':''}`:'';
+  renderRehearsalSlide(t);renderSlideTimer();
 }
 setInterval(updateTimer,250);
 // One control drives both the timer and, when switched on, the voice recording of the run.
@@ -126,10 +150,11 @@ function rehearsalDone(project,entry,undo){
 $('rehearsal').onclick=()=>{
   const t=timerSeconds(),min=rehearsalMinimum(targetSeconds(current));
   if(t<min){say(`Ще не зараховано: ${formatClock(t)} — менше мінімуму ${formatClock(min)}. Продовж таймер або натисни ${labelOf('timerReset')}.`);return;}
-  const project=current,kept=elapsed+(timerStart?Date.now()-timerStart:0),linked=recorder.linkedActive(),entry=addRehearsal(project,t,linked?'audio':'timer');
+  const project=current,kept=elapsed+(timerStart?Date.now()-timerStart:0),keptMarks=marks,linked=recorder.linkedActive(),entry=addRehearsal(project,t,linked?'audio':'timer');
+  if(entry&&marks.length)entry.slides=splitDurations(marks,t);
   resetTimer();save();refreshStats();
   if(linked)recorder.finish();
-  rehearsalDone(project,entry,()=>{if(current===project&&!timerSeconds()){elapsed=kept;updateTimer();}});
+  closeStage();rehearsalDone(project,entry,()=>{if(current===project&&!timerSeconds()){elapsed=kept;marks=keptMarks;updateTimer();}});
 };
 // Runs recorded together with the timer are counted by the timer itself.
 // A standalone whole-speech recording (not started from the timer) still counts on its own.
@@ -165,7 +190,8 @@ function renderRehearsals(){
   $('rehearsalSummary').textContent=`Історія репетицій і регламент (${hist.length})`;
   if(document.activeElement!==$('targetMinutes'))$('targetMinutes').value=manual?String(Math.round(current.targetSeconds/6)/10):'';
   $('targetMinutes').placeholder=sum?String(Math.round(sum/6)/10):'напр. 10';
-  $('targetSource').textContent=manual?'Задано вручну. Очисти поле, щоб рахувати з тривалості слайдів.':sum?`Пораховано з тривалості слайдів у заголовках (${formatClock(sum)}). Можна вказати власне значення.`:'У заголовках слайдів немає тривалості (наприклад «· 25 с»). Вкажи регламент, щоб бачити, чи вкладаєшся в час.';
+  $('targetSource').textContent=manual?'Задано вручну. Очисти поле, щоб рахувати з тривалості слайдів.':sum?`Пораховано як сума планів слайдів (${formatClock(sum)}). Можна вказати власне значення.`:'Для слайдів не задано план часу (поле ⏱ План над текстом слайда). Вкажи регламент тут або план для кожного слайда.';
+  renderSplitResult(hist.findLast(x=>Array.isArray(x.slides)&&x.slides.length));
   const chart=$('rehearsalChart'),list=$('rehearsalList');chart.replaceChildren();list.replaceChildren();
   if(!hist.length){list.append(element('li','Ще немає зарахованих репетицій.','muted'));chart.hidden=true;return;}
   const shown=hist.slice(-12),top=Math.max(target,...shown.map(x=>x.seconds))*1.15||1;chart.hidden=false;
@@ -185,7 +211,7 @@ function renderRehearsals(){
 $('targetMinutes').onchange=()=>{const v=parseFloat(String($('targetMinutes').value).replace(',','.'));if(Number.isFinite(v)&&v>0)current.targetSeconds=Math.round(v*60);else delete current.targetSeconds;save();refreshStats();updateTimer();};
 $('delete').onclick=()=>guarded(async()=>{if(!confirm('Видалити проєкт, презентацію, локальні аудіозаписи та весь прогрес?'))return;await recorder.purge(uid||'local',current.id);if(current.presentation?.type==='pdf')await blobStore('delete',current.id);projects=projects.filter(p=>p.id!==current.id);current=null;save();navigate('projects');});
 $('export').onclick=()=>guarded(async()=>{const copy=JSON.parse(JSON.stringify(current));if(copy.presentation?.type==='pdf'){const blob=await blobStore('get',current.id);if(blob){const data=await new Promise((res,rej)=>{const reader=new FileReader();reader.onload=()=>res(reader.result);reader.onerror=rej;reader.readAsDataURL(blob);});copy.pdfData=data;}else copy.presentation=null;}const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,project:copy},null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=`speechtrainer-${current.id}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
-$('import').onchange=()=>guarded(async()=>{const f=$('import').files[0];if(!f)return;if(f.size>50*1024*1024)throw Error('Резервна копія завелика.');const data=JSON.parse(await f.text()),old=validateProject(data.project),p=newProject(old.name,requireSpeech(old.blocks));p.rehearsals=Math.max(0,Number(old.rehearsals)||0);p.rehearsalHistory=Array.isArray(old.rehearsalHistory)?old.rehearsalHistory.filter(x=>x&&typeof x.at==='string'&&Number.isFinite(x.seconds)&&x.seconds>=0).map(x=>({at:x.at,seconds:Math.floor(x.seconds),source:x.source==='audio'?'audio':'timer'})).slice(-100):[];if(Number(old.targetSeconds)>0)p.targetSeconds=Math.min(10800,Math.round(Number(old.targetSeconds)));old.blocks.forEach((b,i)=>{Object.assign(p.blocks[i],{status:['known','review','new'].includes(b.status)?b.status:'new',level:Math.max(0,Math.min(100,Number(b.level)||0)),score:Number.isFinite(b.score)?Math.max(0,Math.min(100,b.score)):null,attempts:Math.max(0,Number(b.attempts)||0),page:Math.max(0,Number(b.page)||0),lastReview:typeof b.lastReview==='string'?b.lastReview:'',history:Array.isArray(b.history)?b.history.filter(x=>x&&typeof x.at==='string'&&Number.isFinite(x.score)&&x.score>=0&&x.score<=100).slice(-100):[]});});if(old.presentation?.type==='text'&&Array.isArray(old.presentation.slides)&&old.presentation.slides.every(x=>typeof x==='string'))p.presentation={type:'text',name:String(old.presentation.name),slides:old.presentation.slides,count:old.presentation.slides.length};if(old.presentation?.type==='pdf'&&typeof old.pdfData==='string'&&old.pdfData.startsWith('data:application/pdf;base64,')){const blob=await (await fetch(old.pdfData)).blob();await blobStore('put',p.id,blob);p.presentation={type:'pdf',name:String(old.presentation.name),count:Number(old.presentation.count)||0};}projects.push(p);save();$('import').value='';navigate('project',p.id);});
+$('import').onchange=()=>guarded(async()=>{const f=$('import').files[0];if(!f)return;if(f.size>50*1024*1024)throw Error('Резервна копія завелика.');const data=JSON.parse(await f.text()),old=validateProject(data.project),p=newProject(old.name,requireSpeech(old.blocks));p.rehearsals=Math.max(0,Number(old.rehearsals)||0);p.rehearsalHistory=Array.isArray(old.rehearsalHistory)?old.rehearsalHistory.filter(x=>x&&typeof x.at==='string'&&Number.isFinite(x.seconds)&&x.seconds>=0).map(x=>{const e={at:x.at,seconds:Math.floor(x.seconds),source:x.source==='audio'?'audio':'timer'};if(Array.isArray(x.slides)&&x.slides.length<=500&&x.slides.every(n=>Number.isFinite(n)&&n>=0))e.slides=x.slides.map(Math.round);return e;}).slice(-100):[];if(Number(old.targetSeconds)>0)p.targetSeconds=Math.min(10800,Math.round(Number(old.targetSeconds)));old.blocks.forEach((b,i)=>{Object.assign(p.blocks[i],{status:['known','review','new'].includes(b.status)?b.status:'new',level:Math.max(0,Math.min(100,Number(b.level)||0)),score:Number.isFinite(b.score)?Math.max(0,Math.min(100,b.score)):null,attempts:Math.max(0,Number(b.attempts)||0),page:Math.max(0,Number(b.page)||0),lastReview:typeof b.lastReview==='string'?b.lastReview:'',streak:Math.max(0,Math.min(20,Number(b.streak)||0)),runs:Array.isArray(b.runs)?b.runs.filter(x=>x&&typeof x.at==='string'&&Number.isFinite(x.seconds)&&x.seconds>=0).slice(-20):[],history:Array.isArray(b.history)?b.history.filter(x=>x&&typeof x.at==='string'&&Number.isFinite(x.score)&&x.score>=0&&x.score<=100).slice(-100):[]});if(b.letters===true)p.blocks[i].letters=true;});if(old.presentation?.type==='text'&&Array.isArray(old.presentation.slides)&&old.presentation.slides.every(x=>typeof x==='string'))p.presentation={type:'text',name:String(old.presentation.name),slides:old.presentation.slides,count:old.presentation.slides.length};if(old.presentation?.type==='pdf'&&typeof old.pdfData==='string'&&old.pdfData.startsWith('data:application/pdf;base64,')){const blob=await (await fetch(old.pdfData)).blob();await blobStore('put',p.id,blob);p.presentation={type:'pdf',name:String(old.presentation.name),count:Number(old.presentation.count)||0};}projects.push(p);save();$('import').value='';navigate('project',p.id);});
 setSync($('syncState').textContent);renderLibrary();
 
 let routingReady=false, routeQueue=Promise.resolve(), displayed='';
@@ -231,3 +257,143 @@ $('layoutReset').onclick=()=>applyLayout({...layoutDefault});
 const stepText=d=>applyLayout({deck:Number($('deckWidth').value),text:Math.min(130,Math.max(80,Number($('textScale').value)+d))});
 $('textSmaller').onclick=()=>stepText(-5);$('textBigger').onclick=()=>stepText(5);
 applyLayout(readLayout());
+
+// ---- Planned time per slide ----
+function renderPlan(){
+  const b=block(),plan=blockSeconds(b),input=$('planSeconds');
+  if(document.activeElement!==input)input.value=plan?String(plan):'';
+  $('planOut').textContent=plan>=60?`(${formatPlan(plan)})`:'';
+  const due=reviewDueAt(b);
+  $('dueInfo').textContent=due==null?'':due<=Date.now()?'🔔 час повторити':`наступне повторення ${formatWhen(due)}`;
+}
+$('planSeconds').onchange=()=>{const b=block(),v=Math.round(Number(String($('planSeconds').value).replace(',','.')));if(Number.isFinite(v)&&v>0)b.seconds=Math.min(3600,v);else delete b.seconds;save();renderPlan();refreshStats();updateTimer();};
+
+// ---- Spaced review ----
+function renderDue(){
+  const due=dueBlocks(current.blocks);
+  $('dueBanner').hidden=!due.length;
+  if(!due.length)return;
+  const names=due.slice(0,3).map(i=>current.blocks[i].title).join(', ')+(due.length>3?` і ще ${due.length-3}`:'');
+  $('dueText').textContent=`🔔 Час повторити: ${due.length===1?'1 слайд':`${due.length} слайд${due.length<5?'и':'ів'}`} — ${names}`;
+}
+$('dueGo').onclick=()=>{const due=dueBlocks(current.blocks);if(!due.length)return;go(due.find(i=>i>index)??due[0]);};
+// Review times pass while the page stays open, so the reminders refresh themselves.
+setInterval(()=>{if(current&&!$('workspace').hidden&&hasSpeech(current.blocks)){renderDue();renderPlan();const dueSet=new Set(dueBlocks(current.blocks));[...$('nav').children].forEach((x,i)=>x.classList.toggle('due',dueSet.has(i)));}else if(!$('library').hidden||!$('homePage').hidden)renderContinue();},60000);
+
+// ---- Telling one slide against the clock ----
+let slideRun=null;
+function renderSlideTimer(){
+  if(!current||!hasSpeech(current.blocks)||!block())return;
+  const b=block(),plan=blockSeconds(b),btn=$('slideTimer'),state=$('slideTimerState');
+  if(slideRun){const t=Math.floor((Date.now()-slideRun.start)/1000);btn.textContent=`■ Стоп · ${formatClock(t)}`;btn.classList.add('recording');state.textContent=plan?`план ${formatClock(plan)}${t>plan?' — час вийшов':''}`:'';state.classList.toggle('over',!!plan&&t>plan);return;}
+  btn.textContent='⏱ Розповісти на час';btn.classList.remove('recording');state.classList.remove('over');
+  const last=(b.runs||[]).at(-1);
+  if(!last){state.textContent=plan?'':'Задай план часу вище, щоб порівнювати.';return;}
+  const v=rehearsalVerdict(last.seconds,plan);
+  state.textContent=`Останній раз ${formatClock(last.seconds)}`+(v.text?` — ${v.text}`:'');
+}
+$('slideTimer').onclick=()=>{
+  if(!slideRun){slideRun={start:Date.now(),project:current.id,index};renderSlideTimer();return;}
+  const t=Math.round((Date.now()-slideRun.start)/1000),b=block();slideRun=null;
+  if(t<2){renderSlideTimer();return;}
+  (b.runs??=[]).push({at:new Date().toISOString(),seconds:t});b.runs=b.runs.slice(-20);save();renderSlideTimer();
+  const v=rehearsalVerdict(t,blockSeconds(b));flash(`«${b.title}»: ${formatClock(t)}`+(v.text?` — ${v.text}.`:'.'));
+};
+
+// ---- Slide-by-slide split of a full rehearsal ----
+const rehearsalIndex=()=>Math.min(marks.length,Math.max(0,current.blocks.length-1));
+function slideClock(t){const since=marks.at(-1)||0,i=rehearsalIndex(),plan=blockSeconds(current.blocks[i]);return {i,spent:Math.max(0,t-since),plan};}
+function renderRehearsalSlide(t=timerSeconds()){
+  if(!current||!hasSpeech(current.blocks))return;
+  const {i,spent,plan}=slideClock(t),n=current.blocks.length,b=current.blocks[i];
+  $('rsCount').textContent=`Слайд ${i+1} з ${n}`;$('rsTitle').textContent=b.title;
+  $('rsClock').textContent=t?`${formatClock(spent)}${plan?` з ${formatClock(plan)}`:''}`:plan?`план ${formatClock(plan)}`:'';
+  $('rsClock').classList.toggle('over',!!plan&&spent>plan);
+  $('splitPrev').disabled=!marks.length;$('splitNext').disabled=i>=n-1;
+  if(!$('stage').hidden)renderStageClock(t);
+}
+function nextSlide(){
+  if(!current||rehearsalIndex()>=current.blocks.length-1)return;
+  if(!timerStart&&!timerSeconds()){$('timer').click();return;}
+  marks.push(timerSeconds());updateTimer();if(!$('stage').hidden)renderStage();
+}
+function prevSlide(){if(!marks.length)return;marks.pop();updateTimer();if(!$('stage').hidden)renderStage();}
+$('splitNext').onclick=nextSlide;$('splitPrev').onclick=prevSlide;
+function renderSplitResult(entry){
+  const box=$('splitResult');box.replaceChildren();box.hidden=!entry;if(!entry)return;
+  const when=new Date(entry.at).toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  box.append(element('h3',`По слайдах: репетиція ${when}`));
+  const table=element('table',undefined,'split-table'),head=element('tr');
+  for(const h of ['Слайд','План','Факт','Різниця'])head.append(element('th',h));
+  table.append(head);
+  entry.slides.forEach((sec,i)=>{const b=current.blocks[i],plan=b?blockSeconds(b):0,diff=sec-plan,tr=element('tr');tr.append(element('td',b?b.title:`Слайд ${i+1}`),element('td',plan?formatClock(plan):'—'),element('td',formatClock(sec)));const d=element('td',plan?(diff>0?'+'+formatClock(diff):diff<0?'−'+formatClock(-diff):'0'):'—');if(plan)d.className=diff>Math.max(3,plan*0.1)?'over':'ok';tr.append(d);table.append(tr);});
+  box.append(table);
+  if(entry.slides.length<current.blocks.length)box.append(element('p',`Перемикань менше, ніж слайдів: останній рядок включає час до кінця репетиції.`,'muted'));
+}
+
+// ---- Presenter mode ----
+let stageVersion=0,stageHintOn=false,stageFocus=null;
+function renderStage(){
+  const i=rehearsalIndex(),b=current.blocks[i],n=current.blocks.length,version=++stageVersion;
+  $('stageCount').textContent=`${i+1} / ${n}`;$('stageTitle').textContent=b.title;
+  $('stageHint').textContent=b.hint||'Для цього слайда немає тези.';$('stageHint').hidden=!stageHintOn;$('stageHintToggle').setAttribute('aria-pressed',String(stageHintOn));
+  $('stagePrev').disabled=!marks.length;$('stageNext').disabled=i>=n-1;
+  const out=$('stageSlide'),d=current.presentation,page=b.page??(d?i+1:0);
+  if(!d){out.replaceChildren(element('div',b.hint||b.title,'stage-text'));}
+  else paintPage(out,page,()=>version===stageVersion&&!$('stage').hidden);
+  renderStageClock(timerSeconds());
+}
+function renderStageClock(t){
+  const {spent,plan}=slideClock(t),target=targetSeconds(current);
+  $('stagePlay').textContent=timerStart?TEXT.timer.pause:t?TEXT.timer.resume:TEXT.timer.start;
+  $('stageFinish').disabled=!t;
+  const left=plan-spent;
+  $('stageSlideClock').textContent=plan?(left>=0?`на слайд лишилось ${formatClock(left)}`:`слайд довше на ${formatClock(-left)}`):`на слайді ${formatClock(spent)}`;
+  $('stageSlideClock').classList.toggle('over',!!plan&&left<0);
+  $('stageTotal').textContent=formatClock(t)+(target?` / ${formatClock(target)}`:'');
+  $('stageTotal').classList.toggle('over',!!target&&t>target);
+}
+function openStage(){if(!current||!hasSpeech(current.blocks))return;stageFocus=document.activeElement;$('stage').hidden=false;document.body.classList.add('stage-open');renderStage();$('stage').requestFullscreen?.().catch(()=>{});$('stageNext').focus();}
+function closeStage(){if($('stage').hidden)return;$('stage').hidden=true;stageVersion++;document.body.classList.remove('stage-open');if(document.fullscreenElement)document.exitFullscreen?.().catch(()=>{});stageFocus?.focus?.();}
+$('stageOpen').onclick=openStage;$('stageClose').onclick=closeStage;
+$('stagePlay').onclick=()=>{$('timer').click();setTimeout(()=>renderStageClock(timerSeconds()),0);};
+$('stageNext').onclick=nextSlide;$('stagePrev').onclick=prevSlide;
+$('stageHintToggle').onclick=()=>{stageHintOn=!stageHintOn;renderStage();};
+$('stageFinish').onclick=()=>$('rehearsal').click();
+// Presentation clickers send PageDown / PageUp; the space bar works as on a real slideshow.
+document.addEventListener('keydown',e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey)return;
+  const typing=/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)||e.target.isContentEditable;
+  if(!$('stage').hidden){
+    if(e.key==='Escape'&&!document.fullscreenElement){e.preventDefault();closeStage();return;}
+    if([' ','ArrowRight','PageDown','Enter'].includes(e.key)&&!(e.key==='Enter'&&e.target.tagName==='BUTTON')){e.preventDefault();nextSlide();return;}
+    if(['ArrowLeft','PageUp','Backspace'].includes(e.key)){e.preventDefault();prevSlide();return;}
+    if(e.key==='h'||e.key==='р'){stageHintOn=!stageHintOn;renderStage();}
+    return;
+  }
+  if(typing||!current||$('workspace').hidden||tab!=='rehearse'||e.target.tagName==='BUTTON')return;
+  if(e.key===' '||e.key==='PageDown'){e.preventDefault();nextSlide();}
+  else if(e.key==='PageUp'){e.preventDefault();prevSlide();}
+});
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&!$('stage').hidden)$('stageNext').focus();});
+
+// ---- Checking by voice ----
+const Recognition=globalThis.SpeechRecognition||globalThis.webkitSpeechRecognition;
+let voice=null;
+function stopVoice(silent=false){if(!voice)return;const v=voice;voice=null;v.silent=silent;try{v.rec.stop();}catch{}renderVoice();}
+function renderVoice(state){$('voiceCheck').textContent=voice?'■ Зупинити і перевірити':'🎤 Розповісти вголос';$('voiceCheck').classList.toggle('recording',!!voice);if(state!==undefined)$('voiceState').textContent=state;else if(!voice&&!Recognition)$('voiceState').textContent='Розпізнавання мовлення працює в Chrome та Edge. Тут можна ввести текст вручну.';}
+if(!Recognition)$('voiceCheck').disabled=true;
+renderVoice();
+$('voiceCheck').onclick=()=>{
+  if(voice){stopVoice();return;}
+  if(!Recognition)return;
+  if(recorder.active()){say('Спочатку зупини аудіозапис.');return;}
+  const rec=new Recognition(),start=$('answer').value.trim(),v={rec,final:'',silent:false};
+  rec.lang='uk-UA';rec.continuous=true;rec.interimResults=true;
+  rec.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)v.final+=r[0].transcript+' ';else interim+=r[0].transcript;}$('answer').value=[start,v.final+interim].filter(Boolean).join(' ').trim();};
+  rec.onerror=e=>{const why={'not-allowed':'Немає дозволу на мікрофон.','service-not-allowed':'Браузер не дозволяє розпізнавання мовлення.','network':'Для розпізнавання потрібен інтернет.','no-speech':'Не почула мовлення — спробуй ще раз.','audio-capture':'Мікрофон не знайдено.'}[e.error]||('Помилка розпізнавання: '+e.error);if(voice===v)voice=null;v.silent=true;renderVoice(why);};
+  // Chrome stops after a pause in speech; keep listening until the user presses stop.
+  rec.onend=()=>{if(voice===v){try{rec.start();return;}catch{voice=null;}}renderVoice(v.silent?undefined:'');if(!v.silent&&$('answer').value.trim())$('check').click();};
+  try{rec.start();}catch(e){renderVoice('Не вдалося почати розпізнавання: '+e.message);return;}
+  voice=v;$('checkBox').open=true;renderVoice('Слухаю… Розкажи слайд, потім натисни стоп.');
+};

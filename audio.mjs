@@ -1,6 +1,7 @@
 // Audio stays in a separate origin-local IndexedDB, never in cloud workspace JSON.
 // Two ways to record: a whole-speech recording driven by the rehearsal timer (scope 'full', linked),
 // and a single-slide recording from the slide card (scope 'block').
+import {stripDuration,blockSeconds} from './core.mjs';
 export function createRecorder({owner,project,block,notify,onSaved,onChange}){
  const $=id=>document.getElementById(id);
  let session=null,starting=null,epoch=0,urls=new Map(),rows=[],view=0;
@@ -15,9 +16,9 @@ export function createRecorder({owner,project,block,notify,onSaved,onChange}){
  // Records made before scope was stored: everything that is not a full rehearsal was a slide recording.
  const isBlock=r=>r.scope?r.scope==='block':r.label!=='Повна репетиція';
  async function remove(r){if(!confirm('Видалити цей аудіозапис?'))return;try{await transaction('readwrite',s=>s.delete(r.id));await refresh();}catch(e){notify(e.message);}}
- function row(r,{compact=false}={}){const el=document.createElement('div');el.className='audio-row'+(compact?' compact':'');const meta=document.createElement('p');meta.className='muted';meta.textContent=new Date(r.at).toLocaleString('uk-UA')+' · '+stamp(r.seconds);const player=document.createElement('audio');player.controls=true;player.preload='metadata';const url=urlOf(r);player.src=url;const link=document.createElement('a');link.className='filebtn';link.textContent='Завантажити';link.href=url;link.download='speechtrainer-'+r.id+(r.blob.type.includes('mp4')?'.m4a':r.blob.type.includes('ogg')?'.ogg':'.webm');const del=document.createElement('button');del.textContent='Видалити';del.className='danger';del.onclick=()=>remove(r);const actions=document.createElement('div');actions.className='line wrap';actions.append(link,del);if(!compact){const title=document.createElement('strong');title.textContent=r.label;el.append(title);}el.append(meta,player,actions);return el;}
+ function row(r,{compact=false,plan=0}={}){const el=document.createElement('div');el.className='audio-row'+(compact?' compact':'');const meta=document.createElement('p');meta.className='muted';meta.textContent=new Date(r.at).toLocaleString('uk-UA')+' · '+stamp(r.seconds)+(plan?` з ${stamp(plan)}${r.seconds>plan?' — довше за план':''}`:'');const player=document.createElement('audio');player.controls=true;player.preload='metadata';const url=urlOf(r);player.src=url;const link=document.createElement('a');link.className='filebtn';link.textContent='Завантажити';link.href=url;link.download='speechtrainer-'+r.id+(r.blob.type.includes('mp4')?'.m4a':r.blob.type.includes('ogg')?'.ogg':'.webm');const del=document.createElement('button');del.textContent='Видалити';del.className='danger';del.onclick=()=>remove(r);const actions=document.createElement('div');actions.className='line wrap';actions.append(link,del);if(!compact){const title=document.createElement('strong');title.textContent=r.label;el.append(title);}el.append(meta,player,actions);return el;}
  // Recordings of the slide that is open now, shown next to the slide itself.
- function renderSlide(){const box=$('slideAudio');box.replaceChildren();const b=block();if(!b||!project())return;const mine=rows.filter(r=>isBlock(r)&&r.label===(b.title||'Слайд доповіді'));if(!mine.length)return;const head=document.createElement('p');head.className='field-label';head.textContent=mine.length===1?'Запис цього слайда':`Записи цього слайда (${mine.length})`;box.append(head);for(const r of mine.slice(0,3))box.append(row(r,{compact:true}));if(mine.length>3){const more=document.createElement('p');more.className='muted';more.textContent=`Ще ${mine.length-3} — у вкладці «Повна репетиція» → «Аудіозаписи».`;box.append(more);}}
+ function renderSlide(){const box=$('slideAudio');box.replaceChildren();const b=block();if(!b||!project())return;const name=stripDuration(b.title||'Слайд доповіді'),plan=blockSeconds(b),mine=rows.filter(r=>isBlock(r)&&stripDuration(r.label)===name);if(!mine.length)return;const head=document.createElement('p');head.className='field-label';head.textContent=mine.length===1?'Запис цього слайда':`Записи цього слайда (${mine.length})`;box.append(head);for(const r of mine.slice(0,3))box.append(row(r,{compact:true,plan}));if(mine.length>3){const more=document.createElement('p');more.className='muted';more.textContent=`Ще ${mine.length-3} — у вкладці «Повна репетиція» → «Аудіозаписи».`;box.append(more);}}
 
  // Everything the page shows about recording is derived here.
  function controls(){
@@ -29,7 +30,7 @@ export function createRecorder({owner,project,block,notify,onSaved,onChange}){
   state.textContent=!ok?'Запис голосу не підтримується цим браузером.':starting==='full'?'Очікуємо дозвіл мікрофона…':s?.scope==='full'?(s.stopping?'Збереження запису…':s.rec.state==='paused'?`Запис на паузі · ${stamp(seconds(s))}`:`● Йде запис · ${stamp(seconds(s))}`):blockRec?'Зараз записується слайд — спершу зупини його запис.':'';
   const btn=$('slideRecord');
   btn.disabled=!ok||!project()||(busy&&!blockRec)||!!s?.stopping||starting==='block';
-  btn.textContent=s?.scope==='block'?`■ Зупинити запис · ${stamp(seconds(s))}`:'🎙 Записати цей слайд';
+  const plan=blockSeconds(block());btn.textContent=s?.scope==='block'?`■ Зупинити запис · ${stamp(seconds(s))}${plan?' / '+stamp(plan):''}`:'🎙 Записати цей слайд';
   btn.classList.toggle('recording',s?.scope==='block');
   $('slideRecordState').textContent=!ok?'Запис не підтримується цим браузером.':starting==='block'?'Очікуємо дозвіл мікрофона…':s?.scope==='block'&&s.stopping?'Збереження запису…':s?.scope==='full'?'Йде запис повної репетиції.':'';
   onChange?.();

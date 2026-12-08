@@ -28,7 +28,7 @@ export function splitSpeech(raw) {
   const re = /^[\t ]*(?:Слайд|Slide)[\t ]+(\d+)[\t ]*[.:—–-]?[\t ]*(.*)$/gim;
   const hits = [...text.matchAll(re)];
   if (hits.length) {
-    const result = hits.map((m,i)=>{const textBlock=text.slice(m.index+m[0].length,hits[i+1]?.index??text.length).trim();return {title:m[0].trim(),...separateHint(textBlock)};});
+    const result = hits.map((m,i)=>{const textBlock=text.slice(m.index+m[0].length,hits[i+1]?.index??text.length).trim();return withDuration({title:m[0].trim(),...separateHint(textBlock)});});
     const intro=text.slice(0,hits[0].index).trim();
     if(intro) result.unshift({title:'Вступ',...separateHint(intro)});
     return result;
@@ -67,7 +67,7 @@ export function compareText(reference, answer){
  while(i||j){if(i&&j&&a[i-1]===b[j-1]&&d[i][j]===d[i-1][j-1]){i--;j--;continue;}if(i&&j&&d[i][j]===d[i-1][j-1]+1){changes.push(`Заміна: ${a[--i]} → ${b[--j]}`);}else if(i&&d[i][j]===d[i-1][j]+1){changes.push(`Пропущено: ${a[--i]}`);}else{changes.push(`Додано: ${b[--j]}`);}}
  return {score:a.length||b.length?Math.max(0,Math.round(100*(1-d[a.length][b.length]/Math.max(a.length,b.length)))):100,changes:changes.reverse()};
 }
-export function newProject(name, blocks){return {id:globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random()}`,name,blocks:blocks.map(b=>({title:String(b.title),...separateHint(b.text,b.hint),status:'new',level:0,score:null,attempts:0})),rehearsals:0,presentation:null,created:new Date().toISOString()};}
+export function newProject(name, blocks){return {id:globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random()}`,name,blocks:blocks.map(b=>({...withDuration({title:String(b.title),seconds:b.seconds}),...separateHint(b.text,b.hint),status:'new',level:0,score:null,attempts:0})),rehearsals:0,presentation:null,created:new Date().toISOString()};}
 export function validateProject(p){if(!p||typeof p.name!=='string'||!Array.isArray(p.blocks)||!p.blocks.length||p.blocks.length>500||p.blocks.some(b=>typeof b.title!=='string'||typeof b.text!=='string'||b.text.length>100000))throw Error('Некоректний файл проєкту.');return p;}
 
 // Match unchanged blocks once, including when they are reordered.
@@ -75,9 +75,9 @@ export function replaceSpeechBlocks(previous,next,deckCount=0){
  requireSpeech(next);
  const used=new Set();
  return next.map((raw,i)=>{
-  const b={title:String(raw.title),...separateHint(raw.text,raw.hint)};
+  const b={...withDuration({title:String(raw.title),seconds:raw.seconds}),...separateHint(raw.text,raw.hint)};
   const j=previous.findIndex((old,k)=>!used.has(k)&&old.title===b.title&&old.text===b.text);
-  if(j>=0){used.add(j);return {...previous[j],...b,page:previous[j].page??(i<deckCount?i+1:0)};}
+  if(j>=0){used.add(j);const kept={...previous[j],...b,page:previous[j].page??(i<deckCount?i+1:0)};if(!b.seconds)delete kept.seconds;return kept;}
   return {...b,status:'new',level:0,score:null,attempts:0,history:[],page:i<deckCount?i+1:0};
  });
 }
@@ -99,7 +99,9 @@ export function mergeWorkspace(base=[],local=[],remote=[]){
 export function nextForReview(blocks,current=-1){
   const rank={review:0,new:1,known:2},n=blocks.length;
   const pool=blocks.map((b,i)=>({b,i})).filter(x=>x.i!==current||n===1);
-  pool.sort((x,y)=>(rank[x.b.status]??1)-(rank[y.b.status]??1)||((x.i-current+n)%n)-((y.i-current+n)%n));
+  // Slides whose spaced review is due come first, then slides marked for review, then new ones.
+  const now=Date.now(),due=b=>isDue(b,now)?0:1;
+  pool.sort((x,y)=>due(x.b)-due(y.b)||(rank[x.b.status]??1)-(rank[y.b.status]??1)||((x.i-current+n)%n)-((y.i-current+n)%n));
   return pool.length?pool[0].i:-1;
 }
 
@@ -117,7 +119,7 @@ export function slideSeconds(title){
 export function targetSeconds(project){
   const manual=Number(project?.targetSeconds);
   if(Number.isFinite(manual)&&manual>0)return Math.round(manual);
-  return (project?.blocks||[]).reduce((sum,b)=>sum+slideSeconds(b.title),0);
+  return (project?.blocks||[]).reduce((sum,b)=>sum+blockSeconds(b),0);
 }
 // A run shorter than this is treated as an accidental click, not a rehearsal.
 export function rehearsalMinimum(target=0){return Math.max(30,Math.round((target||0)*0.25));}
@@ -153,4 +155,83 @@ export function removeRehearsal(project,at){
   list.splice(i,1);
   project.rehearsals=Math.max(0,(project.rehearsals||0)-1);
   return true;
+}
+
+// ---- Planned time per slide ----
+// The plan lives in its own field (block.seconds). Older projects kept it in the heading
+// ("Слайд 3. Методи · 25 с"); withDuration moves it out so the heading stays a plain name.
+const UNIT_MIN=String.raw`(?:хв(?:илин[аиу]?)?|min(?:utes?)?)\.?`,UNIT_SEC=String.raw`(?:с(?:ек(?:унд[аиу]?)?)?|s(?:ec(?:onds?)?)?)\.?`;
+const DUR=String.raw`(?:\d+(?:[.,]\d+)?[\t  ]*${UNIT_MIN}(?:[\t  ]*\d+[\t  ]*${UNIT_SEC})?|\d+[\t  ]*${UNIT_SEC})`;
+const DUR_TAIL=new RegExp(String.raw`[\t  ]*(?:[·•|,;:—–-][\t  ]*)?(?:\([\t  ]*${DUR}[\t  ]*\)|${DUR})(?![\p{L}])[\t  ]*$`,'iu');
+export function stripDuration(title){
+  const t=String(title??'');
+  if(!slideSeconds(t))return t;
+  const label=t.match(/^[\t ]*(?:Слайд|Slide)[\t ]+\d+/iu)?.[0]||'';
+  const rest=t.slice(label.length).replace(DUR_TAIL,'').replace(/[\t  ]*[·•|,;:—–-][\t  ]*$/u,'');
+  return (label+rest).trim()||t.trim();
+}
+export function withDuration(b){
+  const own=Math.round(Number(b.seconds)||0),fromTitle=slideSeconds(b.title),out={...b,title:fromTitle?stripDuration(b.title):String(b.title)};
+  const seconds=own>0?own:fromTitle;
+  if(seconds>0)out.seconds=Math.min(3600,seconds);else delete out.seconds;
+  return out;
+}
+export function blockSeconds(b){const own=Number(b?.seconds);return own>0?Math.round(own):slideSeconds(b?.title);}
+// Moves durations out of headings in an existing project. Returns true when something changed.
+export function migrateDurations(project){
+  let changed=false;
+  for(const b of project.blocks||[]){if(!slideSeconds(b.title))continue;const next=withDuration(b);if(next.title!==b.title||next.seconds!==b.seconds){Object.assign(b,next);changed=true;}}
+  return changed;
+}
+// Heading as it goes back into the plain-text speech, so the plan survives "edit all".
+export function titleWithDuration(b){const s=blockSeconds(b);return s&&!slideSeconds(b.title)?`${b.title} · ${formatPlan(s)}`:b.title;}
+export function formatPlan(sec){const s=Math.max(0,Math.round(Number(sec)||0)),m=Math.floor(s/60),r=s%60;return m?(r?`${m} хв ${r} с`:`${m} хв`):`${r} с`;}
+
+// ---- Spaced review ----
+// "Повторити" brings a slide back at once. Each confident "Вивчено" pushes the next review further:
+// 20 min, 8 h (before sleep), 1 day, 3 days, 1 week, 2 weeks.
+export const REVIEW_STEPS=[20*60,8*3600,86400,3*86400,7*86400,14*86400];
+export function reviewDueAt(b){
+  const at=Date.parse(b?.lastReview||'');
+  if(!Number.isFinite(at))return null;
+  if(b.status==='review')return at;
+  if(b.status!=='known')return null;
+  const step=REVIEW_STEPS[Math.min(REVIEW_STEPS.length,Math.max(1,b.streak||1))-1];
+  return at+step*1000;
+}
+export function isDue(b,now=Date.now()){const at=reviewDueAt(b);return at!=null&&at<=now;}
+export function dueBlocks(blocks,now=Date.now()){return (blocks||[]).map((b,i)=>isDue(b,now)?i:-1).filter(i=>i>=0);}
+// Next time any slide of the project becomes due (null when nothing is scheduled).
+export function nextDueAt(blocks){const t=(blocks||[]).map(reviewDueAt).filter(x=>x!=null);return t.length?Math.min(...t):null;}
+// Applies a status mark. A repeated "Вивчено" before the slide is due does not advance the schedule.
+export function markStatus(b,status,now=Date.now()){
+  const due=isDue(b,now),again=status==='known'&&b.status==='known';
+  // "Вивчено" again before the slide is due keeps the schedule as it is.
+  if(again&&!due&&b.lastReview)return b;
+  b.streak=status!=='known'?0:again?Math.max(1,b.streak||1)+1:1;
+  b.status=status;b.lastReview=new Date(now).toISOString();
+  return b;
+}
+export function formatWhen(ms,now=Date.now()){
+  const d=Math.round((ms-now)/60000);
+  if(d<=0)return 'зараз';
+  if(d<60)return `через ${d} хв`;
+  if(d<36*60)return `через ${Math.round(d/60)} год`;
+  return `через ${Math.round(d/1440)} дн.`;
+}
+
+// ---- First-letter mode ----
+// Each word shows only its first letter (and trailing punctuation); digits and symbols stay as they are.
+export function firstLetters(token){
+  const m=String(token).match(/^([^\p{L}]*)(\p{L})([\p{L}\p{M}'’ʼ-]*)(.*)$/u);
+  if(!m)return null;
+  return {lead:m[1],first:m[2],rest:m[3],tail:m[4]};
+}
+
+// ---- Per-slide split of a full rehearsal ----
+// marks: seconds on the rehearsal clock when each next slide began; total: full run length.
+export function splitDurations(marks,total){
+  const points=[0,...(marks||[]).filter(x=>Number.isFinite(x)&&x>=0&&x<=total),total];
+  const out=[];for(let i=1;i<points.length;i++)out.push(Math.max(0,Math.round(points[i]-points[i-1])));
+  return out;
 }

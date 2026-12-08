@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {splitSpeech,stripDuration,withDuration,blockSeconds,migrateDurations,titleWithDuration,targetSeconds,replaceSpeechBlocks,
+  markStatus,isDue,dueBlocks,reviewDueAt,REVIEW_STEPS,nextForReview,firstLetters,splitDurations} from '../core.mjs';
+
+test('duration moves from the heading into its own field', () => {
+  assert.equal(stripDuration('Слайд 1. Титульний · 25 с'), 'Слайд 1. Титульний');
+  assert.equal(stripDuration('Вступ (1 хв 30 с)'), 'Вступ');
+  assert.equal(stripDuration('Висновки — 2 хв'), 'Висновки');
+  assert.equal(stripDuration('Слайд 3. 5 сценаріїв тестування'), 'Слайд 3. 5 сценаріїв тестування');
+  assert.equal(stripDuration('Слайд 5'), 'Слайд 5');
+  const [a, b] = splitSpeech('Слайд 1. Вступ · 25 с\nПривіт.\nСлайд 2\nДякую.');
+  assert.deepEqual([a.title, a.seconds, b.title, b.seconds], ['Слайд 1. Вступ', 25, 'Слайд 2', undefined]);
+});
+
+test('own field wins over the heading and feeds the target', () => {
+  assert.equal(blockSeconds({title: 'Вступ · 25 с', seconds: 40}), 40);
+  assert.equal(blockSeconds({title: 'Вступ · 25 с'}), 25);
+  assert.equal(withDuration({title: 'Вступ', seconds: 0}).seconds, undefined);
+  assert.equal(targetSeconds({blocks: [{title: 'A', seconds: 30}, {title: 'B · 20 с'}]}), 50);
+});
+
+test('old projects are migrated and the plan survives editing the whole speech', () => {
+  const p = {blocks: [{title: 'Слайд 1. Вступ · 25 с', text: 'x'}, {title: 'Слайд 2', text: 'y'}]};
+  assert.equal(migrateDurations(p), true);
+  assert.deepEqual(p.blocks[0], {title: 'Слайд 1. Вступ', text: 'x', seconds: 25});
+  assert.equal(migrateDurations(p), false);
+  assert.equal(titleWithDuration(p.blocks[0]), 'Слайд 1. Вступ · 25 с');
+  const kept = replaceSpeechBlocks([{...p.blocks[0], status: 'known'}], splitSpeech('Слайд 1. Вступ · 25 с\nx'));
+  assert.equal(kept[0].status, 'known');
+  assert.equal(kept[0].seconds, 25);
+});
+
+test('spaced review schedule', () => {
+  const now = Date.parse('2026-12-08T10:00:00Z'), b = {status: 'new'};
+  markStatus(b, 'known', now);
+  assert.equal(b.streak, 1);
+  assert.equal(reviewDueAt(b), now + REVIEW_STEPS[0] * 1000);
+  assert.equal(isDue(b, now + 60_000), false);
+  markStatus(b, 'known', now + 60_000); // too early: schedule does not advance
+  assert.equal(b.streak, 1);
+  const later = now + REVIEW_STEPS[0] * 1000 + 1;
+  assert.equal(isDue(b, later), true);
+  markStatus(b, 'known', later);
+  assert.equal(b.streak, 2);
+  assert.equal(reviewDueAt(b), later + REVIEW_STEPS[1] * 1000);
+  markStatus(b, 'review', later);
+  assert.equal(isDue(b, later), true);
+  assert.deepEqual(dueBlocks([{status: 'new'}, b], later), [1]);
+});
+
+test('due slides come first in the review order', () => {
+  const old = new Date(Date.now() - 30 * 86400e3).toISOString();
+  const blocks = [{status: 'new'}, {status: 'new'}, {status: 'known', streak: 1, lastReview: old}];
+  assert.equal(nextForReview(blocks, 0), 2);
+});
+
+test('first-letter mode and rehearsal split', () => {
+  assert.deepEqual(firstLetters('«Вітаю!»'), {lead: '«', first: 'В', rest: 'ітаю', tail: '!»'});
+  assert.equal(firstLetters('2026'), null);
+  assert.deepEqual(splitDurations([30, 55], 80), [30, 25, 25]);
+  assert.deepEqual(splitDurations([], 80), [80]);
+});
