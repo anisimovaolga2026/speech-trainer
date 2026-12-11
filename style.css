@@ -491,3 +491,8 @@ button[data-status=review]:hover { border-color: var(--warning); }
   .nav-long { display: none; }
   .nav-short { display: inline; }
 }
+
+/* Rehearsal report */
+.report-facts { list-style: none; padding: 0; margin: 0 0 1rem; display: grid; gap: .4rem; font-size: var(--fs-sm); }
+.report-facts li { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.record-toggle { display: flex; width: fit-content; margin: .4rem 0; }

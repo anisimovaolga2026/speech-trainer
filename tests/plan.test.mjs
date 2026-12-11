@@ -86,3 +86,19 @@ test('next slide to review follows the random order among equally urgent slides'
   assert.equal(nextForReview(blocks, 0, [0, 2, 3, 1]), 2, 'random order: the next one in the shuffled list');
   assert.equal(nextForReview(blocks, 1, [0, 2, 3, 1]), 0, 'wraps around the shuffled list');
 });
+
+test('delivery report: pace per slide and overall, long pauses per slide', async () => {
+  const {deliveryReport, tempoVerdict} = await import('../core.mjs');
+  const w = n => Array(n).fill('слово').join(' ');
+  const blocks = [{text: w(60)}, {text: w(30)}, {text: w(20)}];
+  const r = deliveryReport(blocks, {seconds: 90, slides: [30, 20, 40], delivery: {pauses: [{at: 10, seconds: 4}, {at: 60, seconds: 3.5}], speech: 70}});
+  assert.equal(r.wpm, 73);
+  assert.deepEqual(r.segments.map(s => s.wpm), [120, 90, 30]);
+  assert.deepEqual(r.segments.map(s => s.tempo), ['ok', 'slow', 'slow']);
+  assert.deepEqual(r.segments.map(s => s.pauses), [1, 0, 1]);
+  const fewer = deliveryReport(blocks, {seconds: 60, slides: [30, 30]});
+  assert.equal(fewer.segments[1].words, 50, 'the last segment covers the remaining slides');
+  assert.equal(fewer.pauses, null, 'pauses not tracked');
+  assert.equal(tempoVerdict(170), 'fast');
+  assert.equal(tempoVerdict(130), 'ok');
+});

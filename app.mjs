@@ -1,9 +1,10 @@
 import {locale} from './i18n.mjs';
+import {createPauseMonitor,LONG_PAUSE} from './delivery.mjs';
 import {parseRoute,authHash,routeHash} from './router.mjs';
 import {TEXT} from './ui-text.mjs';
 import {createRecorder} from './audio.mjs';
 import {configured,getClient,unwrap,loadWorkspace,writeWorkspace,cloudBlob} from './cloud.mjs';
-import {splitSpeech,maskIndices,compareText,newProject,validateProject,separateHint,migrateHints,hasSpeech,requireSpeech,replaceSpeechBlocks,mergeWorkspace,nextForReview,targetSeconds,rehearsalMinimum,formatClock,formatTotal,rehearsalVerdict,addRehearsal,removeRehearsal,shuffledOrder,fixOrder,stepInOrder,slideSeconds,stripDuration,blockSeconds,migrateDurations,titleWithDuration,formatPlan,dueBlocks,reviewDueAt,markStatus,formatWhen,firstLetters,splitDurations} from './core.mjs';
+import {splitSpeech,maskIndices,compareText,newProject,validateProject,separateHint,migrateHints,hasSpeech,requireSpeech,replaceSpeechBlocks,mergeWorkspace,nextForReview,targetSeconds,rehearsalMinimum,formatClock,formatTotal,rehearsalVerdict,addRehearsal,removeRehearsal,deliveryReport,TEMPO,shuffledOrder,fixOrder,stepInOrder,slideSeconds,stripDuration,blockSeconds,migrateDurations,titleWithDuration,formatPlan,dueBlocks,reviewDueAt,markStatus,formatWhen,firstLetters,splitDurations} from './core.mjs';
 const $=id=>document.getElementById(id), store='speechtrainer-v1';
 // Name a control by its current visible label, so messages never go stale when a button is renamed.
 const labelOf=id=>'«'+(document.getElementById(id)?.textContent||'').trim()+'»';
@@ -116,7 +117,7 @@ $('removeSpeech').onclick=()=>guarded(()=>{if(recorder.active())throw Error('С�
 const timers=new Map(),marksMap=new Map();
 let marks=[];
 const timerSeconds=()=>Math.floor((elapsed+(timerStart?Date.now()-timerStart:0))/1000);
-function stashTimer(){if(!current)return;if(timerStart){elapsed+=Date.now()-timerStart;timerStart=null;}if(elapsed){timers.set(current.id,elapsed);marksMap.set(current.id,marks);}else{timers.delete(current.id);marksMap.delete(current.id);}}
+function stashTimer(){if(!current)return;if(pauseMonitor.active())pauseMonitor.stop();if(timerStart){elapsed+=Date.now()-timerStart;timerStart=null;}if(elapsed){timers.set(current.id,elapsed);marksMap.set(current.id,marks);}else{timers.delete(current.id);marksMap.delete(current.id);}}
 function resetTimer(){timerStart=null;elapsed=0;marks=[];if(current){timers.delete(current.id);marksMap.delete(current.id);}updateTimer();}
 function updateTimer(){
   if(!current)return;
@@ -135,6 +136,7 @@ setInterval(updateTimer,250);
 $('timer').onclick=async()=>{
   if(timerStart){elapsed+=Date.now()-timerStart;timerStart=null;if(recorder.linkedActive())recorder.pause();updateTimer();return;}
   timerStart=Date.now();updateTimer();
+  startPauses();
   if(recorder.linkedActive()){recorder.resume();return;}
   if(!$('rehearsalRecord').checked||recorder.active())return;
   const project=current,ok=await recorder.start('full',{linked:true});
@@ -145,7 +147,7 @@ $('timerReset').onclick=()=>{
   const t=timerSeconds(),linked=recorder.linkedActive();
   if((t>=10||linked)&&!confirm(`Скинути таймер? ${formatClock(t)} не буде зараховано як репетицію.${linked?' Запис голосу цієї спроби теж не збережеться.':''}`))return;
   if(linked)recorder.finish(true);
-  resetTimer();flash('Таймер скинуто.');
+  pauseMonitor.stop();resetTimer();flash('Таймер скинуто.');
 };
 function rehearsalDone(project,entry,undo){
   const target=targetSeconds(project),v=rehearsalVerdict(entry.seconds,target);
@@ -157,6 +159,7 @@ $('rehearsal').onclick=()=>{
   if(t<min){say(`Ще не зараховано: ${formatClock(t)} — менше мінімуму ${formatClock(min)}. Продовж таймер або натисни ${labelOf('timerReset')}.`);return;}
   const project=current,kept=elapsed+(timerStart?Date.now()-timerStart:0),keptMarks=marks,linked=recorder.linkedActive(),entry=addRehearsal(project,t,linked?'audio':'timer');
   if(entry&&marks.length)entry.slides=splitDurations(marks,t);
+  if(pauseMonitor.active()){const d=pauseMonitor.stop();if(entry)entry.delivery=d;}
   resetTimer();save();refreshStats();
   if(linked)recorder.finish();
   closeStage();rehearsalDone(project,entry,()=>{if(current===project&&!timerSeconds()){elapsed=kept;marks=keptMarks;updateTimer();}});
@@ -196,7 +199,7 @@ function renderRehearsals(){
   if(document.activeElement!==$('targetMinutes'))$('targetMinutes').value=manual?String(Math.round(current.targetSeconds/6)/10):'';
   $('targetMinutes').placeholder=sum?String(Math.round(sum/6)/10):'напр. 10';
   $('targetSource').textContent=manual?'Задано вручну. Очисти поле, щоб рахувати з тривалості слайдів.':sum?`Пораховано як сума планів слайдів (${formatClock(sum)}). Можна вказати власне значення.`:'Для слайдів не задано план часу (поле ⏱ План над текстом слайда). Вкажи регламент тут або план для кожного слайда.';
-  renderSplitResult(hist.findLast(x=>Array.isArray(x.slides)&&x.slides.length));
+  renderReport(hist.at(-1));
   const chart=$('rehearsalChart'),list=$('rehearsalList');chart.replaceChildren();list.replaceChildren();
   if(!hist.length){list.append(element('li','Ще немає зарахованих репетицій.','muted'));chart.hidden=true;return;}
   const shown=hist.slice(-12),top=Math.max(target,...shown.map(x=>x.seconds))*1.15||1;chart.hidden=false;
@@ -216,7 +219,7 @@ function renderRehearsals(){
 $('targetMinutes').onchange=()=>{const v=parseFloat(String($('targetMinutes').value).replace(',','.'));if(Number.isFinite(v)&&v>0)current.targetSeconds=Math.round(v*60);else delete current.targetSeconds;save();refreshStats();updateTimer();};
 $('delete').onclick=()=>guarded(async()=>{if(!confirm('Видалити проєкт, презентацію, локальні аудіозаписи та весь прогрес?'))return;await recorder.purge(uid||'local',current.id);if(current.presentation?.type==='pdf')await blobStore('delete',current.id);projects=projects.filter(p=>p.id!==current.id);current=null;save();navigate('projects');});
 $('export').onclick=()=>guarded(async()=>{const copy=JSON.parse(JSON.stringify(current));if(copy.presentation?.type==='pdf'){const blob=await blobStore('get',current.id);if(blob){const data=await new Promise((res,rej)=>{const reader=new FileReader();reader.onload=()=>res(reader.result);reader.onerror=rej;reader.readAsDataURL(blob);});copy.pdfData=data;}else copy.presentation=null;}const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,project:copy},null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=`speechtrainer-${current.id}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
-$('import').onchange=()=>guarded(async()=>{const f=$('import').files[0];if(!f)return;if(f.size>50*1024*1024)throw Error('Резервна копія завелика.');const data=JSON.parse(await f.text()),old=validateProject(data.project),p=newProject(old.name,requireSpeech(old.blocks));p.rehearsals=Math.max(0,Number(old.rehearsals)||0);p.rehearsalHistory=Array.isArray(old.rehearsalHistory)?old.rehearsalHistory.filter(x=>x&&typeof x.at==='string'&&Number.isFinite(x.seconds)&&x.seconds>=0).map(x=>{const e={at:x.at,seconds:Math.floor(x.seconds),source:x.source==='audio'?'audio':'timer'};if(Array.isArray(x.slides)&&x.slides.length<=500&&x.slides.every(n=>Number.isFinite(n)&&n>=0))e.slides=x.slides.map(Math.round);return e;}).slice(-100):[];if(Number(old.targetSeconds)>0)p.targetSeconds=Math.min(10800,Math.round(Number(old.targetSeconds)));old.blocks.forEach((b,i)=>{Object.assign(p.blocks[i],{status:['known','review','new'].includes(b.status)?b.status:'new',level:Math.max(0,Math.min(100,Number(b.level)||0)),score:Number.isFinite(b.score)?Math.max(0,Math.min(100,b.score)):null,attempts:Math.max(0,Number(b.attempts)||0),page:Math.max(0,Number(b.page)||0),lastReview:typeof b.lastReview==='string'?b.lastReview:'',streak:Math.max(0,Math.min(20,Number(b.streak)||0)),runs:Array.isArray(b.runs)?b.runs.filter(x=>x&&typeof x.at==='string'&&Number.isFinite(x.seconds)&&x.seconds>=0).slice(-20):[],history:Array.isArray(b.history)?b.history.filter(x=>x&&typeof x.at==='string'&&Number.isFinite(x.score)&&x.score>=0&&x.score<=100).slice(-100):[]});});if(Number.isFinite(Number(old.level))&&old.level!=null)p.level=Math.max(0,Math.min(100,Math.round(Number(old.level)/5)*5));if(old.letters===true)p.letters=true;if(Array.isArray(old.shuffle)&&old.shuffle.length<=500)p.shuffle=fixOrder(old.shuffle.map(Number),p.blocks.length);if(old.presentation?.type==='text'&&Array.isArray(old.presentation.slides)&&old.presentation.slides.every(x=>typeof x==='string'))p.presentation={type:'text',name:String(old.presentation.name),slides:old.presentation.slides,count:old.presentation.slides.length};if(old.presentation?.type==='pdf'&&typeof old.pdfData==='string'&&old.pdfData.startsWith('data:application/pdf;base64,')){const blob=await (await fetch(old.pdfData)).blob();await blobStore('put',p.id,blob);p.presentation={type:'pdf',name:String(old.presentation.name),count:Number(old.presentation.count)||0};}projects.push(p);save();$('import').value='';navigate('project',p.id);});
+$('import').onchange=()=>guarded(async()=>{const f=$('import').files[0];if(!f)return;if(f.size>50*1024*1024)throw Error('Резервна копія завелика.');const data=JSON.parse(await f.text()),old=validateProject(data.project),p=newProject(old.name,requireSpeech(old.blocks));p.rehearsals=Math.max(0,Number(old.rehearsals)||0);p.rehearsalHistory=Array.isArray(old.rehearsalHistory)?old.rehearsalHistory.filter(x=>x&&typeof x.at==='string'&&Number.isFinite(x.seconds)&&x.seconds>=0).map(x=>{const e={at:x.at,seconds:Math.floor(x.seconds),source:x.source==='audio'?'audio':'timer'};if(Array.isArray(x.slides)&&x.slides.length<=500&&x.slides.every(n=>Number.isFinite(n)&&n>=0))e.slides=x.slides.map(Math.round);if(x.delivery&&Array.isArray(x.delivery.pauses)){const ps=x.delivery.pauses.filter(p=>p&&Number.isFinite(p.at)&&p.at>=0&&Number.isFinite(p.seconds)&&p.seconds>=0).slice(0,200).map(p=>({at:p.at,seconds:p.seconds}));e.delivery={pauses:ps,speech:Number.isFinite(x.delivery.speech)?Math.max(0,Math.round(x.delivery.speech)):0};}return e;}).slice(-100):[];if(Number(old.targetSeconds)>0)p.targetSeconds=Math.min(10800,Math.round(Number(old.targetSeconds)));old.blocks.forEach((b,i)=>{Object.assign(p.blocks[i],{status:['known','review','new'].includes(b.status)?b.status:'new',level:Math.max(0,Math.min(100,Number(b.level)||0)),score:Number.isFinite(b.score)?Math.max(0,Math.min(100,b.score)):null,attempts:Math.max(0,Number(b.attempts)||0),page:Math.max(0,Number(b.page)||0),lastReview:typeof b.lastReview==='string'?b.lastReview:'',streak:Math.max(0,Math.min(20,Number(b.streak)||0)),runs:Array.isArray(b.runs)?b.runs.filter(x=>x&&typeof x.at==='string'&&Number.isFinite(x.seconds)&&x.seconds>=0).slice(-20):[],history:Array.isArray(b.history)?b.history.filter(x=>x&&typeof x.at==='string'&&Number.isFinite(x.score)&&x.score>=0&&x.score<=100).slice(-100):[]});});if(Number.isFinite(Number(old.level))&&old.level!=null)p.level=Math.max(0,Math.min(100,Math.round(Number(old.level)/5)*5));if(old.letters===true)p.letters=true;if(Array.isArray(old.shuffle)&&old.shuffle.length<=500)p.shuffle=fixOrder(old.shuffle.map(Number),p.blocks.length);if(old.presentation?.type==='text'&&Array.isArray(old.presentation.slides)&&old.presentation.slides.every(x=>typeof x==='string'))p.presentation={type:'text',name:String(old.presentation.name),slides:old.presentation.slides,count:old.presentation.slides.length};if(old.presentation?.type==='pdf'&&typeof old.pdfData==='string'&&old.pdfData.startsWith('data:application/pdf;base64,')){const blob=await (await fetch(old.pdfData)).blob();await blobStore('put',p.id,blob);p.presentation={type:'pdf',name:String(old.presentation.name),count:Number(old.presentation.count)||0};}projects.push(p);save();$('import').value='';navigate('project',p.id);});
 setSync($('syncState').textContent);renderLibrary();
 
 let routingReady=false, routeQueue=Promise.resolve(), displayed='';
@@ -324,16 +327,34 @@ function nextSlide(){
 }
 function prevSlide(){if(!marks.length)return;marks.pop();updateTimer();if(!$('stage').hidden)renderStage();}
 $('splitNext').onclick=nextSlide;$('splitPrev').onclick=prevSlide;
-function renderSplitResult(entry){
+// Report on the latest rehearsal: time per slide, tempo, long pauses.
+function renderReport(entry){
   const box=$('splitResult');box.replaceChildren();box.hidden=!entry;if(!entry)return;
-  const when=new Date(entry.at).toLocaleString(locale,{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
-  box.append(element('h3',`По слайдах: репетиція ${when}`));
-  const table=element('table',undefined,'split-table'),head=element('tr');
-  for(const h of ['Слайд','План','Факт','Різниця'])head.append(element('th',h));
-  table.append(head);
-  entry.slides.forEach((sec,i)=>{const b=current.blocks[i],plan=b?blockSeconds(b):0,diff=sec-plan,tr=element('tr');tr.append(element('td',b?b.title:`Слайд ${i+1}`),element('td',plan?formatClock(plan):'—'),element('td',formatClock(sec)));const d=element('td',plan?(diff>0?'+'+formatClock(diff):diff<0?'−'+formatClock(-diff):'0'):'—');if(plan)d.className=diff>Math.max(3,plan*0.1)?'over':'ok';tr.append(d);table.append(tr);});
-  box.append(table);
-  if(entry.slides.length<current.blocks.length)box.append(element('p',`Перемикань менше, ніж слайдів: останній рядок включає час до кінця репетиції.`,'muted'));
+  const when=new Date(entry.at).toLocaleString(locale,{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),r=deliveryReport(current.blocks,entry);
+  box.append(element('h3',`Звіт: репетиція ${when}`));
+  const facts=element('ul',undefined,'report-facts');
+  if(r.wpm!=null){const li=element('li');li.append(element('strong',`Темп: ${r.wpm} сл/хв`),' ',element('span',r.tempo==='fast'?'швидко':r.tempo==='slow'?'повільно':'комфортно',`verdict ${r.tempo==='ok'?'ok':'over'}`),' ',element('span',`норма ${TEMPO.min}–${TEMPO.max}`,'muted'));facts.append(li);}
+  if(r.pauses){const long=r.pauses.length,li=element('li'),where=[...new Set(r.segments.filter(s=>s.pauses).map(s=>s.index+1))];li.append(element('strong',long?`Довгі паузи (понад ${LONG_PAUSE} с): ${long}`:`Довгих пауз (понад ${LONG_PAUSE} с) немає`));if(long&&entry.slides?.length)li.append(' ',element('span',`на слайдах ${where.join(', ')}`,'muted'));facts.append(li);}
+  else facts.append(element('li',`Паузи не відстежувались. Увімкни ${labelOf('analysePausesLabel')}, щоб бачити їх у звіті.`,'muted'));
+  box.append(facts);
+  if(entry.slides?.length){
+    const table=element('table',undefined,'split-table'),head=element('tr');
+    for(const h of ['Слайд','План','Факт','Різниця','Темп','Паузи'])head.append(element('th',h));
+    table.append(head);
+    r.segments.forEach((seg,i)=>{const b=current.blocks[i],plan=b?blockSeconds(b):0,diff=seg.seconds-plan,tr=element('tr');tr.append(element('td',b?b.title:`Слайд ${i+1}`),element('td',plan?formatClock(plan):'—'),element('td',formatClock(seg.seconds)));const d=element('td',plan?(diff>0?'+'+formatClock(diff):diff<0?'−'+formatClock(-diff):'0'):'—');if(plan)d.className=diff>Math.max(3,plan*0.1)?'over':'ok';const w=element('td',seg.wpm==null?'—':String(seg.wpm));if(seg.tempo&&seg.tempo!=='ok'){w.className='over';w.title=seg.tempo==='fast'?'швидко':'повільно';}const p=element('td',seg.pauses==null?'—':String(seg.pauses));if(seg.pauses)p.className='over';tr.append(d,w,p);table.append(tr);});
+    box.append(table);
+    if(entry.slides.length<current.blocks.length)box.append(element('p',`Перемикань менше, ніж слайдів: останній рядок включає час до кінця репетиції.`,'muted'));
+  }else box.append(element('p','Перемикай слайди під час репетиції, щоб бачити час і темп кожного слайда.','muted'));
+  box.append(element('p',`Темп оцінено за кількістю слів у тексті слайдів, тож він точний, якщо ти розповідаєш близько до тексту.`,'muted small-note'));
+}
+
+// ---- Long pauses during a full rehearsal ----
+const pauseMonitor=createPauseMonitor({clock:()=>timerSeconds(),running:()=>!!timerStart});
+try{$('analysePauses').checked=localStorage.getItem('speech-trainer-pauses')==='1';}catch{}
+$('analysePauses').onchange=()=>{try{localStorage.setItem('speech-trainer-pauses',$('analysePauses').checked?'1':'0');}catch{}if(!$('analysePauses').checked&&pauseMonitor.active())pauseMonitor.stop();};
+async function startPauses(){
+  if(!$('analysePauses').checked||pauseMonitor.active())return;
+  try{await pauseMonitor.start();}catch(e){$('analysePauses').checked=false;say(`Не вдалося увімкнути мікрофон для пауз: ${e.message}`);}
 }
 
 // ---- Presenter mode ----

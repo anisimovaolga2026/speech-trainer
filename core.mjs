@@ -253,3 +253,24 @@ export function fixOrder(order,n,random=Math.random){
 }
 // Neighbour of a slide in the given order (step -1 or 1); null at either end.
 export function stepInOrder(order,index,step){const pos=order.indexOf(index),next=order[pos+step];return pos<0||next===undefined?null:next;}
+
+// ---- Delivery: tempo and pauses of a full rehearsal ----
+// Tempo is estimated from the words in the slide text, so it assumes the talk was told close to the text.
+// Comfortable pace for a talk: about 110–150 words a minute; below 100 or above 160 is worth a look.
+export const TEMPO = {min: 110, max: 150, slow: 100, fast: 160};
+export function tempoVerdict(wpm){return wpm==null?null:wpm<TEMPO.slow?'slow':wpm>TEMPO.fast?'fast':'ok';}
+export function deliveryReport(blocks,entry){
+  const n=(blocks||[]).length,count=i=>words(blocks[i]?.text||'').length;
+  const split=Array.isArray(entry?.slides)&&entry.slides.length?entry.slides:[entry?.seconds||0];
+  const pauses=Array.isArray(entry?.delivery?.pauses)?entry.delivery.pauses:null;
+  let start=0;
+  const segments=split.map((seconds,i)=>{
+    const last=i===split.length-1,w=last?Array.from({length:Math.max(0,n-i)},(_,k)=>count(i+k)).reduce((a,b)=>a+b,0):count(i);
+    const end=start+seconds,inside=pauses?pauses.filter(p=>p.at>=start&&(p.at<end||last)).length:null;
+    const wpm=seconds>=5&&w?Math.round(w*60/seconds):null;start=end;
+    return {index:i,seconds,words:w,wpm,tempo:tempoVerdict(wpm),pauses:inside};
+  });
+  const total=Array.from({length:n},(_,i)=>count(i)).reduce((a,b)=>a+b,0),seconds=entry?.seconds||0;
+  const wpm=seconds>=5&&total?Math.round(total*60/seconds):null;
+  return {wpm,tempo:tempoVerdict(wpm),segments,pauses,speech:entry?.delivery?.speech??null};
+}
