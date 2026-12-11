@@ -76,3 +76,13 @@ test('random order: a full shuffle, repaired after slides change, stepping both 
   assert.equal(stepInOrder([2, 0, 1], 2, -1), null);
   assert.equal(stepInOrder([2, 0, 1], 1, 1), null);
 });
+
+test('next slide to review follows the random order among equally urgent slides', async () => {
+  const {nextForReview} = await import('../core.mjs');
+  const blocks = [{status: 'new'}, {status: 'new'}, {status: 'new'}, {status: 'review'}];
+  assert.equal(nextForReview(blocks, 0), 3, 'marked for review still comes first');
+  blocks[3].status = 'new';
+  assert.equal(nextForReview(blocks, 0), 1, 'normal order: the next number');
+  assert.equal(nextForReview(blocks, 0, [0, 2, 3, 1]), 2, 'random order: the next one in the shuffled list');
+  assert.equal(nextForReview(blocks, 1, [0, 2, 3, 1]), 0, 'wraps around the shuffled list');
+});

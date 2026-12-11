@@ -96,12 +96,14 @@ export function mergeWorkspace(base=[],local=[],remote=[]){
   for(const p of local)if(changed.has(p.id)&&!remoteBase.has(p.id))data.push(p);
   return {data,changed,conflicts};
 }
-export function nextForReview(blocks,current=-1){
+// order: the slide order in use (the shuffled one in random mode); among equally urgent slides the next one in it wins.
+export function nextForReview(blocks,current=-1,order=null){
   const rank={review:0,new:1,known:2},n=blocks.length;
+  const pos=Array.isArray(order)&&order.length===n?i=>order.indexOf(i):i=>i,here=current<0?-1:pos(current);
   const pool=blocks.map((b,i)=>({b,i})).filter(x=>x.i!==current||n===1);
   // Slides whose spaced review is due come first, then slides marked for review, then new ones.
   const now=Date.now(),due=b=>isDue(b,now)?0:1;
-  pool.sort((x,y)=>due(x.b)-due(y.b)||(rank[x.b.status]??1)-(rank[y.b.status]??1)||((x.i-current+n)%n)-((y.i-current+n)%n));
+  pool.sort((x,y)=>due(x.b)-due(y.b)||(rank[x.b.status]??1)-(rank[y.b.status]??1)||((pos(x.i)-here+n)%n)-((pos(y.i)-here+n)%n));
   return pool.length?pool[0].i:-1;
 }
 
