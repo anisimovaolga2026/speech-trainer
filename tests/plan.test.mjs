@@ -61,3 +61,18 @@ test('first-letter mode and rehearsal split', () => {
   assert.deepEqual(splitDurations([30, 55], 80), [30, 25, 25]);
   assert.deepEqual(splitDurations([], 80), [80]);
 });
+
+test('random order: a full shuffle, repaired after slides change, stepping both ways', async () => {
+  const {shuffledOrder, fixOrder, stepInOrder} = await import('../core.mjs');
+  const o = shuffledOrder(10);
+  assert.deepEqual([...o].sort((a, b) => a - b), [...Array(10).keys()]);
+  assert.deepEqual(fixOrder([2, 0, 1], 3), [2, 0, 1]);
+  assert.deepEqual(fixOrder([4, 2, 0, 3, 1], 3), [2, 0, 1], 'removed slides drop out, order of the rest stays');
+  const grown = fixOrder([2, 0, 1], 5);
+  assert.deepEqual([...grown].sort(), [0, 1, 2, 3, 4]);
+  assert.deepEqual(grown.filter(i => i < 3), [2, 0, 1], 'new slides are inserted without reordering known ones');
+  assert.equal(stepInOrder([2, 0, 1], 0, 1), 1);
+  assert.equal(stepInOrder([2, 0, 1], 0, -1), 2);
+  assert.equal(stepInOrder([2, 0, 1], 2, -1), null);
+  assert.equal(stepInOrder([2, 0, 1], 1, 1), null);
+});

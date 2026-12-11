@@ -235,3 +235,19 @@ export function splitDurations(marks,total){
   const out=[];for(let i=1;i<points.length;i++)out.push(Math.max(0,Math.round(points[i]-points[i-1])));
   return out;
 }
+
+// ---- Practising slides in random order ----
+// The order is a list of slide indices. It is kept with the project so it survives a reload,
+// and repaired when slides are added or removed: known slides keep their places, new ones go to random spots.
+export function shuffledOrder(n,random=Math.random){
+  const order=[...Array(n).keys()];
+  for(let i=n-1;i>0;i--){const j=Math.floor(random()*(i+1));[order[i],order[j]]=[order[j],order[i]];}
+  return order;
+}
+export function fixOrder(order,n,random=Math.random){
+  const seen=new Set(),kept=(Array.isArray(order)?order:[]).filter(i=>Number.isInteger(i)&&i>=0&&i<n&&!seen.has(i)&&seen.add(i));
+  for(const i of shuffledOrder(n,random))if(!seen.has(i)){kept.splice(Math.floor(random()*(kept.length+1)),0,i);seen.add(i);}
+  return kept;
+}
+// Neighbour of a slide in the given order (step -1 or 1); null at either end.
+export function stepInOrder(order,index,step){const pos=order.indexOf(index),next=order[pos+step];return pos<0||next===undefined?null:next;}
