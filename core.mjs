@@ -274,3 +274,8 @@ export function deliveryReport(blocks,entry){
   const wpm=seconds>=5&&total?Math.round(total*60/seconds):null;
   return {wpm,tempo:tempoVerdict(wpm),segments,pauses,speech:entry?.delivery?.speech??null};
 }
+
+// Pace of telling a slide: words of its text per minute (null for runs too short to judge).
+export function paceOf(wordCount,seconds){return seconds>=5&&wordCount>0?Math.round(wordCount*60/seconds):null;}
+// "1 довга пауза", "2 довгі паузи", "5 довгих пауз"
+export function longPauses(n){const m10=n%10,m100=n%100;return `${n} ${m10===1&&m100!==11?'довга пауза':m10>=2&&m10<=4&&(m100<12||m100>14)?'довгі паузи':'довгих пауз'}`;}

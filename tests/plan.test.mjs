@@ -102,3 +102,11 @@ test('delivery report: pace per slide and overall, long pauses per slide', async
   assert.equal(tempoVerdict(170), 'fast');
   assert.equal(tempoVerdict(130), 'ok');
 });
+
+test('pace of one slide and long-pause wording', async () => {
+  const {paceOf, longPauses} = await import('../core.mjs');
+  assert.equal(paceOf(60, 30), 120);
+  assert.equal(paceOf(60, 3), null, 'too short to judge');
+  assert.equal(paceOf(0, 30), null);
+  assert.deepEqual([1, 2, 5, 11, 21, 22, 25].map(longPauses), ['1 довга пауза', '2 довгі паузи', '5 довгих пауз', '11 довгих пауз', '21 довга пауза', '22 довгі паузи', '25 довгих пауз']);
+});
