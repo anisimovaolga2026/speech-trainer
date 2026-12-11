@@ -64,4 +64,6 @@ test('en: messages built in code are translated', async () => {
   assert.equal(t('Натисни «Скинути таймер».'), 'Натисни «Скинути таймер».', 'unknown text is left as is');
   assert.equal(t('«Зелений двір» · 4 слайди'), '«Зелений двір» · 4 slides', 'quotes around the user’s own titles stay');
   assert.equal(t('Конфлікт версій — натисни «Retry saving»'), 'Version conflict — press “Retry saving”');
+  assert.equal(t('Останній раз 00:23 — запас 00:02 · 125 сл/хв · без довгих пауз'), 'Last time 00:23 — 00:02 to spare · 125 wpm · no long pauses');
+  assert.equal(t('«Вступ»: 00:31 — довше на 00:06 · 93 сл/хв, повільно · 1 довга пауза'), '“Вступ”: 00:31 — over by 00:06 · 93 wpm, slow · 1 long pause');
 });

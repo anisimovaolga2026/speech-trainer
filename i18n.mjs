@@ -42,6 +42,8 @@ export function makeTranslator(dict) {
     for (const p of patterns) {
       const m = key.match(p.re);
       if (!m) continue;
+      // A value never spans several " · "-separated facts or lines; those are translated one by one below.
+      if (!p.raw && m.slice(1).some(x => x.includes(' · ') || x.includes('\n'))) continue;
       if (p.raw) return typeof p.value === 'function' ? p.value(...m) : key.replace(p.re, p.value);
       const parts = m.slice(1).map(x => translate(norm(x), depth + 1) ?? x);
       return p.value.replace(/\{(\d)\}/g, (_, n) => parts[p.order.indexOf(Number(n))] ?? '');
